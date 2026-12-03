@@ -40,7 +40,8 @@ MyRules/
   CodeFixTests/MyRules.CodeFixes.Tests.csproj
 ```
 
-Every SDK project references the sibling `Shared` project, plus:
+Every SDK project references the sibling `Shared` project, and the SDK injects
+the Roslyn, helper, and test packages each role needs (listed below). Additional references:
 
 | Project suffix | Sibling references | Result |
 | --- | --- | --- |
@@ -68,8 +69,10 @@ Conventions:
 
 Since 1.1.0, set `AntonSourceGenerationInjectPackages` to `false` (in the project,
 `Directory.Build.props`, or on the command line, but not `Directory.Build.targets`)
-to suppress every SDK-injected package. Roles, references, target frameworks,
-and packing conventions still apply. You then supply:
+to suppress every SDK-injected package and the `InterpolateDiagnostic` static using.
+The `Anton*Version` properties then no longer pick versions. Roles, references, target frameworks,
+and packing conventions (including `SuppressDependenciesWhenPacking` on `.Package`)
+still apply. You then supply:
 
 | Project suffix | Packages |
 | --- | --- |
@@ -81,7 +84,7 @@ and packing conventions still apply. You then supply:
 | `.CodeFixes.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.CodeFix.Testing; Anton.SourceGeneration.RoslynTesting |
 
 Opted-out `.SourceGenerator` projects must set their own `PrivateAssets="all"`
-and supply helper assemblies themselves.
+and supply helper assemblies themselves. Without PolySharp, provide your own polyfills.
 
 ## Development
 
