@@ -1,33 +1,38 @@
 # Source Generators
 
-This is a collection of source generators I made while working at Flowqe.
+C# source generators and tooling for building them, originally written at Flowqe
+([original repository](https://dev.azure.com/flowqe-inc/Flowqe.Public/_git/Flowqe.SourceGenerators)).
+Licensed under MIT.
 
-The original repository can be found [here](https://dev.azure.com/flowqe-inc/Flowqe.Public/_git/Flowqe.SourceGenerators)
+## Contents
 
-It's licensed under MIT.
+- **Generators** (`source/SourceGenerators`): `AutoConstructor`, `AutoImplementedProperties`,
+  `EntityOwnership` ([README](source/SourceGenerators/EntityOwnership/README.md)),
+  `PropertyCacheHelper`.
+- **`Anton.SourceGeneration.Sdk`**: an MSBuild Project SDK for generators, analyzers,
+  code fixes, their tests, and analyzer packages.
+- **`Anton.SourceGeneration`**: helper library for writing generators.
+- **`Anton.SourceGeneration.RoslynTesting`**: test builders and `TestCode`
+  ([README](source/SourceGeneration.RoslynTesting/README.md)).
+  SDK 1.1.1 and RoslynTesting 1.0.1 pin patched testing dependencies;
+  see [testing dependencies](docs/testing-dependencies.md) for upgrading from 1.1.0.
+- **`Anton.SourceGeneration.PackageTesting`**: `LocalNuGetPackageTester` packs a project,
+  restores it in a fresh consumer, and verifies diagnostics, code fixes, and builds
+  ([README](source/SourceGeneration.PackageTesting/README.md)).
 
 ## Project SDK
 
-`Anton.SourceGeneration.Sdk` is an MSBuild Project SDK for C# source generators,
-analyzers, code fixes, their tests, and an analyzer package. It is separate from
-the `Anton.SourceGeneration` helper library. After the SDK is published to NuGet,
-use a versioned SDK declaration in each project:
+Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.0" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.1" />
 ```
 
-Set `PackageId` and `Version` in the `.Package` project when its published
-package name differs from the project name. Analyzer projects that declare new
-diagnostics should include `AnalyzerReleases.Unshipped.md` as required by the
-Roslyn analyzer rules enabled by this SDK.
-
-The project file name selects the role. For a product named `MyRules`, use this
-layout:
+The project file name selects its role. For a product named `MyRules`:
 
 ```text
 MyRules/
-  Shared/MyRules.Shared.csproj
+  Shared/MyRules.Shared.csproj                 (Microsoft.NET.Sdk, netstandard2.0)
   SourceGenerator/MyRules.SourceGenerator.csproj
   Analyzers/MyRules.Analyzers.csproj
   CodeFixes/MyRules.CodeFixes.csproj
@@ -37,121 +42,63 @@ MyRules/
   CodeFixTests/MyRules.CodeFixes.Tests.csproj
 ```
 
-`Shared` uses the standard `Microsoft.NET.Sdk` and targets `netstandard2.0`.
-Every project using `Anton.SourceGeneration.Sdk` references the sibling `Shared`
-project. The SDK also adds the `Anton.SourceGeneration` and `Anton.Utils.Shared`
-helper packages. Role-specific references are selected by the file name:
+Every SDK project references the sibling `Shared` project, and the SDK injects
+the Roslyn, helper, and test packages each role needs (listed below). Additional references:
 
-| Project suffix | Additional sibling reference | Result |
+| Project suffix | Sibling references | Result |
 | --- | --- | --- |
-| `.SourceGenerator` | None | Packs a source generator |
-| `.Analyzers` | None | Builds an analyzer for the package project |
-| `.CodeFixes` | `.Analyzers` | Builds a code fix for the package project |
+| `.SourceGenerator` | — | Packs a source generator |
+| `.Analyzers` | — | Analyzer for the package project |
+| `.CodeFixes` | `.Analyzers` | Code fix for the package project |
 | `.Package` | `.Analyzers`, `.CodeFixes` | Packs both into one NuGet package |
 | `.SourceGenerator.Tests` | `.SourceGenerator` | Tests a generator |
 | `.Analyzers.Tests` | `.Analyzers` | Tests an analyzer |
 | `.CodeFixes.Tests` | `.Analyzers`, `.CodeFixes` | Tests a code fix |
-| `.Tests` | None | Tests shared code or helpers |
+| `.Tests` | — | Tests shared code or helpers |
 
-The `.CodeFixes` role also references `System.Composition.AttributedModel` for
-MEF export attributes, alongside Roslyn Workspaces.
-The `.Analyzers.Tests` and `.CodeFixes.Tests` roles reference
-`Anton.SourceGeneration.RoslynTesting` and add a static using for
-`InterpolateDiagnostic`. See the
-[Roslyn testing README](source/SourceGeneration.RoslynTesting/README.md) for
-`TestCode` and the test builders.
+Conventions:
 
-SDK source generator, analyzer, and code-fix projects target `netstandard2.0`;
-test projects target `net10.0`.
-Set `TargetFramework` in a project or `Directory.Build.props` to override the
-default. This repository overrides its existing tests to `net11.0` in
-`source/Directory.Build.props`.
+- Roslyn projects target `netstandard2.0`; test projects target `net10.0`.
+  Override with `TargetFramework`.
+- Assemblies are packed under `analyzers/dotnet/cs`, including shared and helper assemblies.
+  The shared assembly and `Anton.Utils.Shared` also go under `lib/netstandard2.0`.
+- Set `PackageId` and `Version` in the `.Package` project if its package name differs
+  from the project name.
+- Analyzers that declare diagnostics need `AnalyzerReleases.Unshipped.md`.
+- Analyzer and code-fix test projects get a static using for `InterpolateDiagnostic`.
 
-The SDK packs Roslyn assemblies under `analyzers/dotnet/cs`, including the
-referenced shared and helper assemblies. A `.Package` project combines its
-analyzer and code fix in one package. The shared assembly and
-`Anton.Utils.Shared` also appear under `lib/netstandard2.0` for consumers.
+### Managing package references yourself
 
-Starting with SDK 1.1.0, set `AntonSourceGenerationInjectPackages` to `false`
-to manage all package references yourself:
+Since 1.1.0, set `AntonSourceGenerationInjectPackages` to `false` (in the project,
+`Directory.Build.props`, or on the command line, but not `Directory.Build.targets`)
+to suppress every SDK-injected package and the `InterpolateDiagnostic` static using.
+The `Anton*Version` properties then no longer pick versions. Roles, references, target frameworks,
+and packing conventions (including `SuppressDependenciesWhenPacking` on `.Package`)
+still apply. You then supply:
 
-```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.0">
-  <PropertyGroup>
-    <AntonSourceGenerationInjectPackages>false</AntonSourceGenerationInjectPackages>
-  </PropertyGroup>
-  <ItemGroup>
-    <!-- Add the PackageReference items required by your project here. -->
-  </ItemGroup>
-</Project>
-```
-
-Set the property in the project body, `Directory.Build.props`, or on the command
-line (`-p:AntonSourceGenerationInjectPackages=false`). `Directory.Build.targets`
-is imported after the package items are evaluated and is too late. Unset values
-and values other than `false` preserve injection; MSBuild compares this value
-without regard to case, so `False` also disables it.
-
-The switch suppresses every SDK-injected package, including
-`Anton.SourceGeneration`, and the package-derived static using for diagnostic
-markers. Project-name role selection, target-framework defaults, sibling project
-references, validation, and packing conventions still apply. Consumers supply
-and maintain compatible versions of the following packages (test-role additions
-apply on top of the `.Tests` row):
-
-| Project suffix | SDK-injected packages |
+| Project suffix | Packages |
 | --- | --- |
 | `.SourceGenerator`, `.Analyzers`, `.CodeFixes`, `.Package` | PolySharp; Microsoft.CodeAnalysis.Analyzers; Microsoft.CodeAnalysis.CSharp; Anton.SourceGeneration; Anton.Utils.Shared |
 | `.CodeFixes` (additional) | Microsoft.CodeAnalysis.CSharp.Workspaces; System.Composition.AttributedModel |
 | `.Tests` | Anton.SourceGeneration; Anton.Utils.Shared; Microsoft.NET.Test.Sdk; xunit; xunit.runner.visualstudio; coverlet.collector; Microsoft.CodeAnalysis.CSharp; Microsoft.CodeAnalysis.CSharp.Workspaces |
-| `.SourceGenerator.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.SourceGenerators.Testing |
-| `.Analyzers.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.Analyzer.Testing; Anton.SourceGeneration.RoslynTesting |
-| `.CodeFixes.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.CodeFix.Testing; Anton.SourceGeneration.RoslynTesting |
+| `.SourceGenerator.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.SourceGenerators.Testing; System.Security.Cryptography.Pkcs |
+| `.Analyzers.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.Analyzer.Testing; Anton.SourceGeneration.RoslynTesting; System.Security.Cryptography.Pkcs |
+| `.CodeFixes.Tests` (additional) | Microsoft.CodeAnalysis.CSharp.CodeFix.Testing; Anton.SourceGeneration.RoslynTesting; System.Security.Cryptography.Pkcs |
 
-The SDK's `Anton*Version` properties no longer select versions for opted-out
-packages. Keep Roslyn versions compatible across your projects and supply
-polyfills if your `netstandard2.0` code needs them without PolySharp. `.Package`
-projects still set `SuppressDependenciesWhenPacking=true` by convention. Opted-out
-`.SourceGenerator` projects own their `PackageReference` metadata, such as
-`PrivateAssets="all"` for Roslyn and build dependencies. Supply required helper
-assemblies through your own references or package items.
+Opted-out `.SourceGenerator` projects must set their own `PrivateAssets="all"`
+and supply helper assemblies themselves. Without PolySharp, provide your own polyfills.
 
-Run `./build/test-sdk-consumer.sh` to pack the SDK and helpers into a temporary
-local NuGet feed, then build and test an external project using
-`<Project Sdk="Anton.SourceGeneration.Sdk/1.1.0">`. The script tests all project
-roles and checks that packed analyzers and generators load in consumer builds.
-The release workflow publishes packages to NuGet.org only on a push to `master`.
+## Development
 
-## Package tests
+- Open `SourceGenerators.slnx` for everything, or a solution under
+  `source/SourceGenerators/<generator>` for one generator.
+  Regenerate solutions with `./build/generate-solutions.sh`.
+- Tests in this repository target `net11.0` (see `source/Directory.Build.props`).
+- `./build/test-sdk-consumer.sh` packs the SDK into a local feed and builds and tests
+  an external consumer across all roles and a direct RoslynTesting consumer,
+  with normal audit settings.
+- Pushes to `master` publish packages to NuGet.org.
+- Run `dotnet build-server shutdown` to refresh cached source generators.
 
-`Anton.SourceGeneration.PackageTesting` provides `LocalNuGetPackageTester` for
-tests that pack a project, restore it in a fresh consumer, and check the result.
-It targets `net10.0`, so the .NET 11 tests in this repository can use it too.
-The builder can configure a project consumer to verify a diagnostic, apply the
-packaged code fix, compare the fixed source, and build again. See the
-[package-testing README](source/SourceGeneration.PackageTesting/README.md) for
-the API and path rules. Projects that only use the SDK's Roslyn unit-test
-dependencies do not need this package.
-
-## Solutions
-
-Open `SourceGenerators.slnx` to work with the complete repository, or use the
-solution in an individual `source/SourceGenerators/<generator>` directory for a
-smaller scope.
-
-Regenerate all `.slnx` files with:
-
-```shell
-./build/generate-solutions.sh
-```
-
-## Notes
-
-The polyfills and the msbuild configuration were mostly copied from [ComputeSharp](https://github.com/Sergio0694/ComputeSharp/tree/main) (thanks, Sergio!)
-
-
-Run this command to refresh cached source generators:
-
-```
-dotnet build-server shutdown
-```
+Polyfills and MSBuild configuration are largely borrowed from
+[ComputeSharp](https://github.com/Sergio0694/ComputeSharp) (thanks, Sergio!).
