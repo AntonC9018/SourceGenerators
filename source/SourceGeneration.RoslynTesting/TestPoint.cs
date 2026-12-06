@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Testing;
@@ -35,9 +36,10 @@ internal sealed record TestPoint
         || Output is not null
         || HasSameOutput;
 
-    public TestPoint WithDiagnostic(ExpectedDiagnostic expected)
+    /// <summary>Expects diagnostics, or none if there are none so far.</summary>
+    public TestPoint WithDiagnostics(IEnumerable<ExpectedDiagnostic> expected)
     {
-        return this with { Diagnostics = (Diagnostics ?? []).Add(expected) };
+        return this with { Diagnostics = (Diagnostics ?? []).AddRange(expected) };
     }
 
     public TestPoint WithOfferedFixes(string diagnosticId, TestSpan? span, string[] keys)

@@ -119,10 +119,14 @@ public sealed class ProbeFixChainTests
             .Fix(ProbeAnalyzer.Rule).On(first)
             .ExpectDiagnostic(ProbeAnalyzer.Rule)
             .ExpectDiagnostic(ProbeAnalyzer.Rule));
+        await Fails("Mismatch", TwoFindings()
+            .Fix(ProbeAnalyzer.Rule).On(first)
+            .ExpectDiagnosticCount(ProbeAnalyzer.Rule, 0));
         await TwoFindings()
             .Fix(ProbeAnalyzer.Rule).On(first)
             .ExpectDiagnostic(ProbeAnalyzer.Rule)
             .RunAsync();
+        await TwoFindings().ExpectDiagnosticCount(ProbeAnalyzer.Rule, 2).RunAsync();
     }
 
     [Fact]

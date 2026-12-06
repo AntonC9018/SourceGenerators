@@ -29,12 +29,24 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
         return WithSource(path: null, value);
     }
 
+    /// <summary>Sets the source, which may contain named spans.</summary>
+    public TSelf WithSource(string value)
+    {
+        return WithSource(TestCode.Create(value));
+    }
+
     /// <summary>Sets the source and the path of its file, such as <c>/Form.g.cs</c>.</summary>
     public TSelf WithSource(string? path, TestCode value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
         return Define(Definition with { Source = new TestSource(path, value) });
+    }
+
+    /// <inheritdoc cref="WithSource(string, TestCode)"/>
+    public TSelf WithSource(string? path, string value)
+    {
+        return WithSource(path, TestCode.Create(value));
     }
 
     public TSelf WithAdditionalSource(string path, TestCode value)
@@ -57,6 +69,12 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     {
         var source = CreateFile(path, value);
         return Define(Definition with { AdditionalProjects = Definition.AdditionalProjects.Add(source) });
+    }
+
+    /// <inheritdoc cref="WithAdditionalProject(string, TestCode)"/>
+    public TSelf WithAdditionalProject(string path, string value)
+    {
+        return WithAdditionalProject(path, TestCode.Create(value));
     }
 
     /// <summary>Adds the root <c>.editorconfig</c>.</summary>

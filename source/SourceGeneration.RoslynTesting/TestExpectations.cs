@@ -31,11 +31,8 @@ public abstract class TestExpectations<TSelf>
     {
         ArgumentNullException.ThrowIfNull(expected);
 
-        // Materialize now: an empty sequence still declares that there are no diagnostics.
         var results = expected.Select(result => new ExpectedDiagnostic.Exact(result)).ToArray();
-        return Expect(point => results.Aggregate(
-            point with { Diagnostics = point.Diagnostics ?? [] },
-            (current, result) => current.WithDiagnostic(result)));
+        return Expect(point => point.WithDiagnostics(results));
     }
 
     /// <summary>Expects a diagnostic at a named span, and checks its severity if specified.</summary>
@@ -74,6 +71,16 @@ public abstract class TestExpectations<TSelf>
         return Expect(new ExpectedDiagnostic.Anywhere(CreateResult(id, severity)));
     }
 
+    /// <summary>Expects this many diagnostics of the rule, at any location.</summary>
+    public TSelf ExpectDiagnosticCount(DiagnosticDescriptor rule, int count)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+
+        return Expect(point => point.WithDiagnostics(Enumerable.Repeat(
+            new ExpectedDiagnostic.Anywhere(CreateResult(rule.Id, severity: null)), count)));
+    }
+
     public TSelf ExpectNoDiagnostics()
     {
         return Expect(point => point with { Diagnostics = [] });
@@ -97,7 +104,7 @@ public abstract class TestExpectations<TSelf>
 
     private TSelf Expect(ExpectedDiagnostic expected)
     {
-        return Expect(point => point.WithDiagnostic(expected));
+        return Expect(point => point.WithDiagnostics([expected]));
     }
 
     private static DiagnosticResult CreateResult(string id, DiagnosticSeverity? severity)
