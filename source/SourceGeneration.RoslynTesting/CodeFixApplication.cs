@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeActions;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.Testing;
+
+namespace SourceGeneration.Testing;
+
+/// <summary>A reported diagnostic and the document it is in.</summary>
+internal sealed record Finding(Document Document, Diagnostic Diagnostic);
+
+/// <summary>Selects and applies the fixes that providers offer.</summary>
+internal static class CodeFixApplication
+{
+    public static async Task<ImmutableArray<CodeAction>> GetActionsAsync(
+        Finding finding,
+        IEnumerable<CodeFixProvider> providers,
+        CancellationToken cancellationToken)
+    {
+        var actions = ImmutableArray.CreateBuilder<CodeAction>();
+        foreach (var provider in providers.Where(provider => CanFix(provider, finding)))
+        {
+            var context = new CodeFixContext(
+                finding.Document,
+                finding.Diagnostic,
+                (action, _) => actions.Add(action),
+                cancellationToken);
+            await provider.RegisterCodeFixesAsync(context);
+        }
+
+        return actions.ToImmutable();
+    }
+
+    /// <summary>Selects the fix with the key, or the only one if there is no key.</summary>
+    public static async Task<CodeAction> SelectActionAsync(
+        Finding finding,
+        IEnumerable<CodeFixProvider> providers,
+        string? key,
+        IVerifier verifier,
+        CancellationToken cancellationToken)
+    {
+        var offered = await GetActionsAsync(finding, providers, cancellationToken);
+        var matching = offered.Where(action => key is null || action.EquivalenceKey == key).ToArray();
+        var requested = key is null ? "a single fix" : $"a single fix '{key}'";
+        var keys = string.Join(", ", offered.Select(action => $"'{action.EquivalenceKey}'"));
+        verifier.True(
+            matching.Length == 1,
+            $"Expected {requested} for {finding.Diagnostic}, offered: {(keys.Length == 0 ? "none" : keys)}.");
+        return matching[0];
+    }
+
+    public static async Task<CodeAction> CreateFixAllAsync(
+        Finding finding,
+        IEnumerable<CodeFixProvider> providers,
+        string? key,
+        FixAllScope scope,
+        Func<Project, CancellationToken, Task<ImmutableArray<Diagnostic>>> getDiagnostics,
+        IVerifier verifier,
+        CancellationToken cancellationToken)
+    {
+        var provider = providers.First(provider => CanFix(provider, finding));
+        key ??= (await SelectActionAsync(finding, [provider], key, verifier, cancellationToken)).EquivalenceKey;
+        var context = new FixAllContext(
+            finding.Document,
+            provider,
+            scope,
+            key,
+            [finding.Diagnostic.Id],
+            new ReportedDiagnostics(finding.Diagnostic.Id, getDiagnostics),
+            cancellationToken);
+        var fixAll = provider.GetFixAllProvider();
+        verifier.True(fixAll is not null, $"{provider.GetType().Name} doesn't support Fix All.");
+        var action = await fixAll!.GetFixAsync(context);
+        verifier.True(action is not null, $"Fix All offers nothing for {finding.Diagnostic.Id}.");
+        return action!;
+    }
+
+    public static async Task<Solution> ApplyAsync(
+        CodeAction action,
+        IVerifier verifier,
+        CancellationToken cancellationToken)
+    {
+        var operations = await action.GetOperationsAsync(cancellationToken);
+        var changes = operations.OfType<ApplyChangesOperation>().ToArray();
+        verifier.True(changes.Length == 1, $"Expected '{action.Title}' to change the solution once.");
+        return changes[0].ChangedSolution;
+    }
+
+    private static bool CanFix(CodeFixProvider provider, Finding finding)
+    {
+        return provider.FixableDiagnosticIds.Contains(finding.Diagnostic.Id);
+    }
+
+    /// <summary>Analyzes whichever project Fix All asks about, which may be partly fixed already.</summary>
+    private sealed class ReportedDiagnostics(
+        string id,
+        Func<Project, CancellationToken, Task<ImmutableArray<Diagnostic>>> getDiagnostics)
+        : FixAllContext.DiagnosticProvider
+    {
+        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken)
+        {
+            var diagnostics = await getDiagnostics(project, cancellationToken);
+            return diagnostics.Where(diagnostic => diagnostic.Id == id);
+        }
+
+        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(
+            Document document,
+            CancellationToken cancellationToken)
+        {
+            var tree = await document.GetSyntaxTreeAsync(cancellationToken);
+            var diagnostics = await GetAllDiagnosticsAsync(document.Project, cancellationToken);
+            return diagnostics.Where(diagnostic => diagnostic.Location.SourceTree == tree);
+        }
+
+        public override async Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken)
+        {
+            var diagnostics = await GetAllDiagnosticsAsync(project, cancellationToken);
+            return diagnostics.Where(diagnostic => !diagnostic.Location.IsInSource);
+        }
+    }
+}

@@ -65,7 +65,7 @@ public sealed class TestCode
                 return;
             }
 
-            var location = expectedDiagnostics.Count;
+            var location = MarkupMarkers.Next();
             builder.AppendLiteral("{|#");
             builder.AppendFormatted(location);
             builder.AppendLiteral(":");

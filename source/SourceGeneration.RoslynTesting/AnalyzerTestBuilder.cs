@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 
@@ -18,52 +15,23 @@ public static class AnalyzerTestBuilder
 }
 
 public sealed class AnalyzerTestBuilder<TAnalyzer, TVerifier>
+    : RoslynTestBuilder<AnalyzerTestBuilder<TAnalyzer, TVerifier>>
     where TAnalyzer : DiagnosticAnalyzer, new()
     where TVerifier : IVerifier, new()
 {
-    private readonly List<DiagnosticResult> additionalDiagnostics = [];
-    private TestCode? source;
-
-    internal AnalyzerTestBuilder()
+    public AnalyzerTestBuilder()
+        : this(project: null)
     {
     }
 
-    public AnalyzerTestBuilder<TAnalyzer, TVerifier> WithSource(TestCode value)
+    public AnalyzerTestBuilder(RoslynTestProject? project)
+        : base(new TestDefinition(project, [new TAnalyzer()], CodeFixes: []))
     {
-        ArgumentNullException.ThrowIfNull(value);
-
-        source = value;
-        return this;
-    }
-
-    public AnalyzerTestBuilder<TAnalyzer, TVerifier> ExpectDiagnostic(DiagnosticResult expected)
-    {
-        additionalDiagnostics.Add(expected);
-        return this;
     }
 
     public async Task RunAsync()
     {
-        if (source is null)
-        {
-            throw new InvalidOperationException("Configure source code before running the analyzer test.");
-        }
-
-        var test = new CSharpAnalyzerTest<TAnalyzer, TVerifier>
-        {
-            TestCode = source.Source,
-        };
-
-        foreach (var expected in source.ExpectedDiagnostics)
-        {
-            test.ExpectedDiagnostics.Add(expected);
-        }
-
-        foreach (var expected in additionalDiagnostics)
-        {
-            test.ExpectedDiagnostics.Add(expected);
-        }
-
-        await test.RunAsync();
+        var original = Original with { Diagnostics = Original.Diagnostics ?? [] };
+        await RoslynTest<TVerifier>.Create(Definition, [original]).RunAsync();
     }
 }

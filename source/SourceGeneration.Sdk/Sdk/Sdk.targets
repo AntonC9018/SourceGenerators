@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <AntonSourceGenerationVersion Condition="'$(AntonSourceGenerationVersion)' == ''">1.0.0</AntonSourceGenerationVersion>
-    <AntonRoslynTestingVersion Condition="'$(AntonRoslynTestingVersion)' == ''">1.0.1</AntonRoslynTestingVersion>
+    <AntonRoslynTestingVersion Condition="'$(AntonRoslynTestingVersion)' == ''">1.1.0</AntonRoslynTestingVersion>
     <AntonUtilsSharedVersion Condition="'$(AntonUtilsSharedVersion)' == ''">1.0.1</AntonUtilsSharedVersion>
     <AntonRoslynVersion Condition="'$(AntonRoslynVersion)' == ''">4.10.0</AntonRoslynVersion>
     <AntonPolySharpVersion Condition="'$(AntonPolySharpVersion)' == ''">1.14.1</AntonPolySharpVersion>
