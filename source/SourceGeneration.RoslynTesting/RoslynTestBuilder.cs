@@ -49,6 +49,16 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
         return WithAdditionalSource(path, TestCode.Create(value));
     }
 
+    /// <summary>
+    /// Adds a file in a project of its own, which has the same references and options but doesn't
+    /// see the other sources.
+    /// </summary>
+    public TSelf WithAdditionalProject(string path, TestCode value)
+    {
+        var source = CreateFile(path, value);
+        return Define(Definition with { AdditionalProjects = Definition.AdditionalProjects.Add(source) });
+    }
+
     /// <summary>Adds the root <c>.editorconfig</c>.</summary>
     public TSelf WithEditorConfig(string value)
     {
@@ -67,6 +77,12 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     public TSelf WithAdditionalAnalyzers(params DiagnosticAnalyzer[] values)
     {
         return Define(Definition with { Analyzers = Definition.Analyzers.AddRange(values) });
+    }
+
+    /// <summary>Accepts source which doesn't compile.</summary>
+    public TSelf AllowCompilerErrors()
+    {
+        return Define(Definition with { AllowsCompilerErrors = true });
     }
 
     private protected TSelf Define(TestDefinition value)
@@ -89,10 +105,8 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
 
     private static TestSource CreateFile(string path, TestCode value)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(value);
 
-        // Roslyn resolves configuration by absolute path.
-        return new TestSource(path.StartsWith('/') ? path : "/" + path, value);
+        return new TestSource(TestSource.Root(path), value);
     }
 }

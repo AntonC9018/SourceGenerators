@@ -85,6 +85,14 @@ public abstract class TestExpectations<TSelf>
         return Expect(point => point with { Compiles = true });
     }
 
+    /// <summary>Expects <c>public static string C.Run()</c> to return the value.</summary>
+    public TSelf ExpectOutput(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        return Expect(point => point with { Output = value });
+    }
+
     private protected abstract TSelf Expect(Func<TestPoint, TestPoint> change);
 
     private TSelf Expect(ExpectedDiagnostic expected)

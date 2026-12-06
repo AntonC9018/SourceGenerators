@@ -44,6 +44,26 @@ public sealed class CodeFixChain<TVerifier> : TestExpectations<CodeFixChain<TVer
     }
 
     /// <summary>
+    /// Expects that the finding at the span, or the only finding of the rule, offers exactly these
+    /// fixes in this order.
+    /// </summary>
+    public CodeFixChain<TVerifier> ExpectFixes(
+        DiagnosticDescriptor rule,
+        TestSpan? span,
+        params string[] equivalenceKeys)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+
+        return ExpectFixes(rule.Id, span, equivalenceKeys);
+    }
+
+    /// <inheritdoc cref="ExpectFixes(DiagnosticDescriptor, TestSpan, string[])"/>
+    public CodeFixChain<TVerifier> ExpectFixes(string id, TestSpan? span, params string[] equivalenceKeys)
+    {
+        return Expect(point => point.WithOfferedFixes(id, span, equivalenceKeys));
+    }
+
+    /// <summary>
     /// Expects that the finding at the span, or the only finding of the rule, offers no fix. With a
     /// key, only that fix must not be offered.
     /// </summary>
@@ -74,11 +94,9 @@ public sealed class CodeFixChain<TVerifier> : TestExpectations<CodeFixChain<TVer
         return Expect(point => point with { HasSameOutput = true });
     }
 
-    public async Task<CodeFixOutcome> RunAsync()
+    public async Task<TestOutcome> RunAsync()
     {
-        var test = RoslynTest<TVerifier>.Create(definition, points);
-        await test.RunAsync();
-        return test.Outcome;
+        return await RoslynTest<TVerifier>.Create(definition, points).RunToOutcomeAsync();
     }
 
     internal CodeFixChain<TVerifier> Then(FixStep step)

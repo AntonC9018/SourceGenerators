@@ -199,14 +199,93 @@ public sealed class ProbeFixChainTests
             .RunAsync();
     }
 
+    [Theory]
+    [InlineData(FixAllScope.Project, false)]
+    [InlineData(FixAllScope.Solution, true)]
+    public async Task AdditionalProjectIsFixedInSolutionScope(FixAllScope scope, bool fixesOtherProject)
+    {
+        var other = TestSpan.Create("BadName");
+        var chain = TwoFindings()
+            .WithAdditionalProject("Other.cs", TestCode.Create($"namespace A {{ class {other} {{ }} }}"))
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, first)
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, second)
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, other)
+            .Fix(ProbeAnalyzer.Rule).OnAll(scope)
+            .ExpectCompiles();
+
+        var outcome = await (fixesOtherProject
+            ? chain.ExpectNoDiagnostics()
+            : chain.ExpectDiagnostic(ProbeAnalyzer.Rule, other)).RunAsync();
+
+        var name = fixesOtherProject ? "GoodName" : "BadName";
+        Assert.Contains(name, await outcome.GetTextAsync("Other.cs"));
+    }
+
+    [Fact]
+    public async Task ExpectFixesListsAllKeys()
+    {
+        await TwoFindings().ExpectFixes(ProbeAnalyzer.Rule, first, nameof(ProbeCodeFix)).RunAsync();
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(
+            () => TwoFindings().ExpectFixes(ProbeAnalyzer.Rule, first, "Other").RunAsync());
+        Assert.Contains("offered: 'ProbeCodeFix'", failure.Message);
+    }
+
+    [Fact]
+    public async Task ExpectOutputRunsTheSource()
+    {
+        var test = Create().WithSource(TestCode.Create(
+            "public class C { public static string Run() => \"same\"; } class BadName { }"));
+
+        await test.Fix(ProbeAnalyzer.Rule).OnSingle().ExpectOutput("same").RunAsync();
+        await Fails("another output", test.Fix(ProbeAnalyzer.Rule).OnSingle().ExpectOutput("other"));
+    }
+
+    [Fact]
+    public async Task ReferencesACompiledAssembly()
+    {
+        var reference = Project.CompileReference("Library", "public class Library { }");
+
+        await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project.WithReference(reference))
+            .WithSource(TestCode.Create("class User : Library { }"))
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task CompilesAnExecutable()
+    {
+        var program = Project.WithCompilationOptions(
+            options => options.WithOutputKind(OutputKind.ConsoleApplication));
+
+        await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(program)
+            .WithSource(TestCode.Create("System.Console.WriteLine();"))
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task CompilerErrorsFailUnlessAllowed()
+    {
+        AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier> Broken()
+        {
+            return new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project)
+                .WithSource(TestCode.Create("class User : Missing { }"));
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Broken().RunAsync());
+        await Broken().AllowCompilerErrors().RunAsync();
+    }
+
     [Fact]
     public async Task PinnedCodeSelectsAFixByKey()
     {
-        await Create()
+        var fixedCode = "class GoodName" + Environment.NewLine + "{ }";
+        var outcome = await Create()
             .WithSource(TestCode.Create($"class {first} {{ }}"))
             .ExpectDiagnostic(ProbeAnalyzer.Rule, first)
-            .WithFixedCode("class GoodName" + Environment.NewLine + "{ }", nameof(ProbeCodeFix))
+            .WithFixedCode(fixedCode, nameof(ProbeCodeFix))
             .RunAsync();
+
+        Assert.Equal(fixedCode, outcome.Text);
     }
 
     private static CodeFixTestBuilder<ProbeAnalyzer, ProbeCodeFix, DefaultVerifier> Create()

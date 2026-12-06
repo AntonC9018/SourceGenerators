@@ -1,15 +1,17 @@
 using System;
 using System.Collections.Immutable;
+using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 
 namespace SourceGeneration.Testing;
 
-/// <summary>The source after the last fix of a <see cref="CodeFixChain{TVerifier}"/>.</summary>
-public sealed class CodeFixOutcome
+/// <summary>The source at the end of a test: the original, or the result of the last fix.</summary>
+public sealed class TestOutcome
 {
     private readonly string? originalOutput;
 
-    internal CodeFixOutcome(
+    internal TestOutcome(
         Document document,
         string text,
         ImmutableArray<Diagnostic> diagnostics,
@@ -38,4 +40,14 @@ public sealed class CodeFixOutcome
     /// <summary>What the original source returned, if the chain compared outputs.</summary>
     public string OriginalOutput => originalOutput
         ?? throw new InvalidOperationException("Declare ExpectSameOutput() to run the original source.");
+
+    /// <summary>The text of a file in the main or an additional project.</summary>
+    public async Task<string> GetTextAsync(string path)
+    {
+        var file = TestSource.Root(path);
+        var document = Document.Project.Solution.Projects
+            .SelectMany(project => project.Documents)
+            .Single(candidate => candidate.FilePath == file);
+        return (await document.GetTextAsync()).ToString();
+    }
 }

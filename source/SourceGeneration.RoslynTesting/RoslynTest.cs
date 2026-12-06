@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -31,7 +32,8 @@ internal sealed class RoslynTest<TVerifier>
     private readonly ImmutableArray<TestPoint> points;
     private readonly TrackedSpans spans = new();
     private EvaluatedProjectState? evaluated;
-    private CodeFixOutcome? outcome;
+    private ImmutableArray<EvaluatedProjectState> additionalProjects = [];
+    private TestOutcome? outcome;
     private string? originalOutput;
 
     private RoslynTest(TestDefinition definition, TestPoint original, ImmutableArray<TestPoint> points)
@@ -57,6 +59,17 @@ internal sealed class RoslynTest<TVerifier>
             // The project supplies all references, so this moniker never gets resolved.
             ReferenceAssemblies = new ReferenceAssemblies("net10.0");
             TestState.AdditionalReferences.AddRange(project.References);
+            TestState.OutputKind = project.Options.OutputKind;
+        }
+
+        foreach (var additional in definition.AdditionalProjects)
+        {
+            AddProject(additional);
+        }
+
+        if (definition.AllowsCompilerErrors)
+        {
+            CompilerDiagnostics = CompilerDiagnostics.None;
         }
 
         foreach (var expected in original.Diagnostics ?? [])
@@ -65,7 +78,7 @@ internal sealed class RoslynTest<TVerifier>
         }
     }
 
-    public CodeFixOutcome Outcome => outcome
+    private TestOutcome Outcome => outcome
         ?? throw new InvalidOperationException("The test has not run.");
 
     /// <summary>The current sources, which change with every fix.</summary>
@@ -89,6 +102,8 @@ internal sealed class RoslynTest<TVerifier>
         string? equivalenceKey)
     {
         var needsChain = original.Compiles
+            || original.Output is not null
+            || !original.OfferedFixes.IsEmpty
             || !original.UnavailableFixes.IsEmpty
             || original.Diagnostics?.Any(expected => expected is ExpectedDiagnostic.Anywhere) == true;
         if (needsChain)
@@ -102,6 +117,12 @@ internal sealed class RoslynTest<TVerifier>
             FixedCode = fixedCode,
             CodeActionEquivalenceKey = equivalenceKey,
         };
+    }
+
+    public async Task<TestOutcome> RunToOutcomeAsync()
+    {
+        await RunAsync();
+        return Outcome;
     }
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers()
@@ -124,10 +145,7 @@ internal sealed class RoslynTest<TVerifier>
 
     protected override CompilationOptions CreateCompilationOptions()
     {
-        var options = (CSharpCompilationOptions)base.CreateCompilationOptions();
-        return definition.Project is { } project
-            ? options.WithNullableContextOptions(project.Nullable)
-            : options;
+        return definition.Project?.Options ?? base.CreateCompilationOptions();
     }
 
     protected override Project ApplyCompilationOptions(Project project)
@@ -138,7 +156,13 @@ internal sealed class RoslynTest<TVerifier>
         var rules = options.SpecificDiagnosticOptions
             .Where(rule => rule.Value != ReportDiagnostic.Default)
             .ToImmutableDictionary();
-        return applied.WithCompilationOptions(options.WithSpecificDiagnosticOptions(rules));
+        var configured = applied.WithCompilationOptions(options.WithSpecificDiagnosticOptions(rules));
+        return configured.Solution.ProjectIds
+            .Where(id => id != configured.Id)
+            .Aggregate(configured.Solution, (solution, id) => solution
+                .WithProjectParseOptions(id, configured.ParseOptions!)
+                .WithProjectCompilationOptions(id, configured.CompilationOptions!))
+            .GetProject(configured.Id)!;
     }
 
     protected override async Task RunImplAsync(CancellationToken cancellationToken)
@@ -146,6 +170,10 @@ internal sealed class RoslynTest<TVerifier>
         if (points.IsEmpty)
         {
             await base.RunImplAsync(cancellationToken);
+            EvaluateOriginalSource();
+            var fixedSources = FixedState.Sources.Concat(Current.Sources.Skip(FixedState.Sources.Count));
+            Current = Current.WithSources(fixedSources.Select(WithoutMarkup).ToImmutableArray());
+            outcome = await CreateOutcomeAsync(cancellationToken);
             return;
         }
 
@@ -179,6 +207,14 @@ internal sealed class RoslynTest<TVerifier>
         }
     }
 
+    private void AddProject(TestSource source)
+    {
+        var project = TestState.AdditionalProjects[Path.GetFileNameWithoutExtension(source.Path!)];
+        project.Sources.Add((source.Path!, source.Code.Source));
+        project.AdditionalReferences.AddRange(TestState.AdditionalReferences);
+        ExpectedDiagnostics.AddRange(source.Code.ExpectedDiagnostics);
+    }
+
     private void AddOriginalDiagnostic(ExpectedDiagnostic expected)
     {
         switch (expected)
@@ -196,7 +232,8 @@ internal sealed class RoslynTest<TVerifier>
     /// <summary>Removes the markup from the sources and returns the diagnostics it declares.</summary>
     private ImmutableArray<DiagnosticResult> EvaluateOriginalSource()
     {
-        foreach (var (path, content) in TestState.Sources)
+        var additionalSources = TestState.AdditionalProjects.Values.SelectMany(project => project.Sources);
+        foreach (var (path, content) in TestState.Sources.Concat(additionalSources))
         {
             spans.Add(path, content.ToString());
         }
@@ -207,6 +244,9 @@ internal sealed class RoslynTest<TVerifier>
             .WithInheritedValuesApplied(baseState: null, fixableDiagnostics: [])
             .WithProcessedMarkup(MarkupOptions, GetDefaultDiagnostic(analyzers), rules, [], DefaultFilePath);
         Current = new EvaluatedProjectState(state, ReferenceAssemblies);
+        additionalProjects = state.AdditionalProjects.Values
+            .Select(project => new EvaluatedProjectState(project, ReferenceAssemblies))
+            .ToImmutableArray();
         return state.ExpectedDiagnostics.ToImmutableArray();
     }
 
@@ -271,12 +311,12 @@ internal sealed class RoslynTest<TVerifier>
         var ids = unlocated.ToArray();
         if (ids.Length != 0)
         {
-            var project = await CreateProjectAsync(Current, additionalProjects: [], cancellationToken);
-            var reported = await GetDiagnosticsAsync(project, verifier, cancellationToken);
+            var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
+            var reported = await GetSolutionDiagnosticsAsync(project.Solution, verifier, cancellationToken);
             expected.AddRange(Locate(ids, located, reported));
         }
 
-        await VerifyDiagnosticsAsync(Current, [], expected.ToArray(), verifier, cancellationToken);
+        await VerifyDiagnosticsAsync(Current, additionalProjects, expected.ToArray(), verifier, cancellationToken);
     }
 
     /// <summary>
@@ -322,6 +362,16 @@ internal sealed class RoslynTest<TVerifier>
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
+        foreach (var expected in point.OfferedFixes)
+        {
+            var finding = await FindAsync(expected.DiagnosticId, expected.Span, verifier, cancellationToken);
+            var offered = await CodeFixApplication.GetActionsAsync(finding, definition.CodeFixes, cancellationToken);
+            verifier.True(
+                offered.Select(action => action.EquivalenceKey).SequenceEqual(expected.Keys),
+                $"Expected the fixes {string.Join(", ", expected.Keys.Select(key => $"'{key}'"))} "
+                + $"for {finding.Diagnostic}, offered: {CodeFixApplication.ListKeys(offered)}.");
+        }
+
         foreach (var unavailable in point.UnavailableFixes)
         {
             var finding = await FindAsync(unavailable.DiagnosticId, unavailable.Span, verifier, cancellationToken);
@@ -336,6 +386,14 @@ internal sealed class RoslynTest<TVerifier>
         if (point.Compiles)
         {
             await CompileAsync(verifier, cancellationToken);
+        }
+
+        if (point.Output is { } output)
+        {
+            verifier.Equal(
+                output,
+                await RunProgramAsync(verifier, cancellationToken),
+                "The program has another output.");
         }
     }
 
@@ -393,7 +451,7 @@ internal sealed class RoslynTest<TVerifier>
         var action = await CodeFixApplication.SelectActionAsync(
             finding, definition.CodeFixes, key, verifier, cancellationToken);
         var changed = await CodeFixApplication.ApplyAsync(action, verifier, cancellationToken);
-        await MoveToAsync(finding.Document.Project, changed, cancellationToken);
+        await MoveToAsync(finding.Document.Project.Solution, changed, cancellationToken);
     }
 
     private async Task ApplyToAllAsync(
@@ -404,25 +462,42 @@ internal sealed class RoslynTest<TVerifier>
     {
         var findings = await FindAllAsync(step.DiagnosticId, verifier, cancellationToken);
         verifier.True(!findings.IsEmpty, $"There is no {step.DiagnosticId} to fix.");
+        var start = findings.FirstOrDefault(finding => finding.Document.FilePath == Current.Sources[0].filename)
+            ?? findings[0];
         var action = await CodeFixApplication.CreateFixAllAsync(
-            findings[0],
+            start,
             definition.CodeFixes,
             step.Key,
             scope,
-            (project, token) => GetDiagnosticsAsync(project, verifier, token),
+            (project, token) => GetProjectDiagnosticsAsync(project, verifier, token),
             verifier,
             cancellationToken);
         var changed = await CodeFixApplication.ApplyAsync(action, verifier, cancellationToken);
-        await MoveToAsync(findings[0].Document.Project, changed, cancellationToken);
+        await MoveToAsync(start.Document.Project.Solution, changed, cancellationToken);
     }
 
     /// <summary>Makes the changed solution current, and moves the spans along.</summary>
-    private async Task MoveToAsync(Project project, Solution changed, CancellationToken cancellationToken)
+    private async Task MoveToAsync(Solution previous, Solution changed, CancellationToken cancellationToken)
     {
-        var sources = ImmutableArray.CreateBuilder<(string, SourceText)>();
-        foreach (var (path, _) in Current.Sources)
+        Current = await MoveToAsync(Current, previous, changed, cancellationToken);
+        for (var index = 0; index < additionalProjects.Length; index++)
         {
-            var document = project.Documents.Single(candidate => candidate.FilePath == path);
+            var moved = await MoveToAsync(additionalProjects[index], previous, changed, cancellationToken);
+            additionalProjects = additionalProjects.SetItem(index, moved);
+        }
+    }
+
+    private async Task<EvaluatedProjectState> MoveToAsync(
+        EvaluatedProjectState state,
+        Solution previous,
+        Solution changed,
+        CancellationToken cancellationToken)
+    {
+        var documents = previous.Projects.SelectMany(project => project.Documents).ToArray();
+        var sources = ImmutableArray.CreateBuilder<(string, SourceText)>();
+        foreach (var (path, _) in state.Sources)
+        {
+            var document = documents.Single(candidate => candidate.FilePath == path);
             var edited = changed.GetDocument(document.Id)
                 ?? throw new NotSupportedException($"The fix removes '{path}'.");
             var changes = await edited.GetTextChangesAsync(document, cancellationToken);
@@ -433,7 +508,7 @@ internal sealed class RoslynTest<TVerifier>
             sources.Add((path, SourceText.From(text.ToString())));
         }
 
-        Current = Current.WithSources(sources.ToImmutable());
+        return state.WithSources(sources.ToImmutable());
     }
 
     private async Task<Finding> FindAsync(
@@ -460,24 +535,35 @@ internal sealed class RoslynTest<TVerifier>
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
-        var project = await CreateProjectAsync(Current, additionalProjects: [], cancellationToken);
-        var diagnostics = await GetDiagnosticsAsync(project, verifier, cancellationToken);
+        var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
+        var diagnostics = await GetSolutionDiagnosticsAsync(project.Solution, verifier, cancellationToken);
         return diagnostics
             .Where(diagnostic => diagnostic.Id == id && diagnostic.Location.IsInSource)
-            .Select(diagnostic => new Finding(project.GetDocument(diagnostic.Location.SourceTree)!, diagnostic))
+            .Select(diagnostic => new Finding(project.Solution.GetDocument(diagnostic.Location.SourceTree)!, diagnostic))
             .ToImmutableArray();
     }
 
-    private async Task<ImmutableArray<Diagnostic>> GetDiagnosticsAsync(
+    private async Task<ImmutableArray<Diagnostic>> GetProjectDiagnosticsAsync(
         Project project,
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
+        var diagnostics = await GetSolutionDiagnosticsAsync(project.Solution, verifier, cancellationToken);
+        return diagnostics
+            .Where(diagnostic => project.GetDocument(diagnostic.Location.SourceTree) is not null)
+            .ToImmutableArray();
+    }
+
+    private async Task<ImmutableArray<Diagnostic>> GetSolutionDiagnosticsAsync(
+        Solution solution,
+        IVerifier verifier,
+        CancellationToken cancellationToken)
+    {
         var reported = await GetSortedDiagnosticsAsync(
-            project.Solution, definition.Analyzers, [], CompilerDiagnostics.None, verifier, cancellationToken);
+            solution, definition.Analyzers, [], CompilerDiagnostics.None, verifier, cancellationToken);
         var diagnostics = reported
-            .Where(result => result.project.Id == project.Id && !result.diagnostic.IsSuppressed)
             .Select(result => result.diagnostic)
+            .Where(diagnostic => !diagnostic.IsSuppressed)
             .ToImmutableArray();
         var crash = diagnostics.FirstOrDefault(diagnostic => diagnostic.Id == AnalyzerCrashId);
         verifier.True(crash is null, $"An analyzer failed: {crash}");
@@ -493,7 +579,11 @@ internal sealed class RoslynTest<TVerifier>
 
     private DiagnosticResult At(DiagnosticResult result, TrackedSpan span)
     {
-        var text = Current.Sources.First(source => source.filename == span.Path).content;
+        var text = additionalProjects
+            .Prepend(Current)
+            .SelectMany(project => project.Sources)
+            .First(source => source.filename == span.Path)
+            .content;
         return At(result, new FileLinePositionSpan(span.Path, text.Lines.GetLinePositionSpan(span.Span)));
     }
 
@@ -509,6 +599,15 @@ internal sealed class RoslynTest<TVerifier>
             end.Character + 1);
     }
 
+    private static (string Path, SourceText Text) WithoutMarkup((string filename, SourceText content) source)
+    {
+        TestFileMarkupParser.GetSpans(
+            source.content.ToString(),
+            out var text,
+            out ImmutableDictionary<string, ImmutableArray<TextSpan>> _);
+        return (source.filename, SourceText.From(text));
+    }
+
     private static string List(IEnumerable<Finding> findings)
     {
         return string.Concat(findings.Select(finding => Environment.NewLine + finding.Diagnostic));
@@ -516,9 +615,14 @@ internal sealed class RoslynTest<TVerifier>
 
     private async Task<Compilation> CompileAsync(IVerifier verifier, CancellationToken cancellationToken)
     {
-        var project = await CreateProjectAsync(Current, additionalProjects: [], cancellationToken);
+        var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
         var compilation = (await project.GetCompilationAsync(cancellationToken))!;
         var errors = TestProgram.GetErrors(compilation);
+        foreach (var other in project.Solution.Projects.Where(other => other.Id != project.Id))
+        {
+            errors = errors.AddRange(TestProgram.GetErrors((await other.GetCompilationAsync(cancellationToken))!));
+        }
+
         verifier.True(errors.IsEmpty, "Expected the source to compile:" + Environment.NewLine
             + string.Join(Environment.NewLine, errors));
         return compilation;
@@ -529,15 +633,15 @@ internal sealed class RoslynTest<TVerifier>
         return TestProgram.Run(await CompileAsync(verifier, cancellationToken));
     }
 
-    private async Task<CodeFixOutcome> CreateOutcomeAsync(CancellationToken cancellationToken)
+    private async Task<TestOutcome> CreateOutcomeAsync(CancellationToken cancellationToken)
     {
-        var project = await CreateProjectAsync(Current, additionalProjects: [], cancellationToken);
+        var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
         var document = project.Documents.First();
         var compilation = (await project.GetCompilationAsync(cancellationToken))!;
-        return new CodeFixOutcome(
+        return new TestOutcome(
             document,
             (await document.GetTextAsync(cancellationToken)).ToString(),
-            await GetDiagnosticsAsync(project, Verify, cancellationToken),
+            await GetSolutionDiagnosticsAsync(project.Solution, Verify, cancellationToken),
             TestProgram.GetErrors(compilation),
             originalOutput);
     }

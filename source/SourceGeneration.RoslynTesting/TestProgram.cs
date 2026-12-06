@@ -19,19 +19,24 @@ internal static class TestProgram
             .ToImmutableArray();
     }
 
-    /// <summary>Invokes <c>public static string C.Run()</c>.</summary>
-    public static string Run(Compilation compilation)
+    public static ImmutableArray<byte> Emit(Compilation compilation)
     {
         using var assembly = new MemoryStream();
         var emitted = compilation.Emit(assembly);
         if (!emitted.Success)
         {
             throw new InvalidOperationException(
-                "The test program doesn't compile:" + Environment.NewLine
+                "The test source doesn't compile:" + Environment.NewLine
                 + string.Join(Environment.NewLine, emitted.Diagnostics));
         }
 
-        assembly.Position = 0;
+        return [.. assembly.ToArray()];
+    }
+
+    /// <summary>Invokes <c>public static string C.Run()</c>.</summary>
+    public static string Run(Compilation compilation)
+    {
+        using var assembly = new MemoryStream(Emit(compilation).ToArray());
         var context = new AssemblyLoadContext(name: null, isCollectible: true);
         try
         {

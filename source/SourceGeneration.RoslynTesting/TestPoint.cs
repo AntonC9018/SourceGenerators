@@ -16,18 +16,34 @@ internal sealed record TestPoint
     /// <summary>All diagnostics at this point, or <see langword="null"/> to not check them.</summary>
     public ImmutableArray<ExpectedDiagnostic>? Diagnostics { get; init; }
 
+    public ImmutableArray<OfferedFixes> OfferedFixes { get; init; } = [];
+
     public ImmutableArray<UnavailableFix> UnavailableFixes { get; init; } = [];
 
     public bool Compiles { get; init; }
 
+    /// <summary>The output of the program, or <see langword="null"/> to not check it.</summary>
+    public string? Output { get; init; }
+
     public bool HasSameOutput { get; init; }
 
     public bool HasExpectations =>
-        Diagnostics is not null || !UnavailableFixes.IsEmpty || Compiles || HasSameOutput;
+        Diagnostics is not null
+        || !OfferedFixes.IsEmpty
+        || !UnavailableFixes.IsEmpty
+        || Compiles
+        || Output is not null
+        || HasSameOutput;
 
     public TestPoint WithDiagnostic(ExpectedDiagnostic expected)
     {
         return this with { Diagnostics = (Diagnostics ?? []).Add(expected) };
+    }
+
+    public TestPoint WithOfferedFixes(string diagnosticId, TestSpan? span, string[] keys)
+    {
+        var fixes = new OfferedFixes(diagnosticId, span, [.. keys]);
+        return this with { OfferedFixes = OfferedFixes.Add(fixes) };
     }
 
     public TestPoint WithUnavailableFix(string diagnosticId, TestSpan? span, string? key)
@@ -50,12 +66,14 @@ internal abstract record ExpectedDiagnostic(DiagnosticResult Result)
     internal sealed record Exact(DiagnosticResult Result) : ExpectedDiagnostic(Result);
 }
 
+/// <summary>The fixes a finding offers, in order.</summary>
+internal sealed record OfferedFixes(string DiagnosticId, TestSpan? Span, ImmutableArray<string> Keys);
+
 /// <summary>A fix that must not be offered. Without a key, no fix may be offered at all.</summary>
 internal sealed record UnavailableFix(string DiagnosticId, TestSpan? Span, string? Key);
 
 /// <summary>The option to apply, and the findings to apply it to.</summary>
 internal sealed record FixStep(string DiagnosticId, string? Key, FixTarget Target);
-
 
 internal abstract record FixTarget
 {

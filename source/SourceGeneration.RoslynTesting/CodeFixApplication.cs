@@ -36,6 +36,12 @@ internal static class CodeFixApplication
         return actions.ToImmutable();
     }
 
+    public static string ListKeys(IEnumerable<CodeAction> actions)
+    {
+        var keys = string.Join(", ", actions.Select(action => $"'{action.EquivalenceKey}'"));
+        return keys.Length == 0 ? "none" : keys;
+    }
+
     /// <summary>Selects the fix with the key, or the only one if there is no key.</summary>
     public static async Task<CodeAction> SelectActionAsync(
         Finding finding,
@@ -47,10 +53,9 @@ internal static class CodeFixApplication
         var offered = await GetActionsAsync(finding, providers, cancellationToken);
         var matching = offered.Where(action => key is null || action.EquivalenceKey == key).ToArray();
         var requested = key is null ? "a single fix" : $"a single fix '{key}'";
-        var keys = string.Join(", ", offered.Select(action => $"'{action.EquivalenceKey}'"));
         verifier.True(
             matching.Length == 1,
-            $"Expected {requested} for {finding.Diagnostic}, offered: {(keys.Length == 0 ? "none" : keys)}.");
+            $"Expected {requested} for {finding.Diagnostic}, offered: {ListKeys(offered)}.");
         return matching[0];
     }
 

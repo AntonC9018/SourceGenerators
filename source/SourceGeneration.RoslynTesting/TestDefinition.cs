@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -18,7 +19,21 @@ internal sealed record TestDefinition(
     public ImmutableArray<TestSource> AdditionalSources { get; init; } = [];
 
     public ImmutableArray<TestSource> ConfigFiles { get; init; } = [];
+
+    /// <summary>The only source of each additional project.</summary>
+    public ImmutableArray<TestSource> AdditionalProjects { get; init; } = [];
+
+    public bool AllowsCompilerErrors { get; init; }
 }
 
 /// <summary>A file of a test. A <see langword="null"/> path selects Roslyn testing's default.</summary>
-internal sealed record TestSource(string? Path, TestCode Code);
+internal sealed record TestSource(string? Path, TestCode Code)
+{
+    /// <summary>Roslyn resolves configuration by absolute path.</summary>
+    public static string Root(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        return path.StartsWith('/') ? path : "/" + path;
+    }
+}

@@ -29,9 +29,9 @@ public sealed class AnalyzerTestBuilder<TAnalyzer, TVerifier>
     {
     }
 
-    public async Task RunAsync()
+    public async Task<TestOutcome> RunAsync()
     {
         var original = Original with { Diagnostics = Original.Diagnostics ?? [] };
-        await RoslynTest<TVerifier>.Create(Definition, [original]).RunAsync();
+        return await RoslynTest<TVerifier>.Create(Definition, [original]).RunToOutcomeAsync();
     }
 }

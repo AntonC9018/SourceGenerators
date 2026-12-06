@@ -29,7 +29,14 @@ public sealed record RoslynTestProject
 
     internal LanguageVersion LanguageVersion { get; private init; } = LanguageVersion.Latest;
 
-    internal NullableContextOptions Nullable { get; private init; } = NullableContextOptions.Disable;
+    internal CSharpCompilationOptions Options { get; private init; } =
+        new(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true);
+
+    /// <summary>Creates a project with these references only.</summary>
+    public static RoslynTestProject Referencing(params MetadataReference[] references)
+    {
+        return new RoslynTestProject([.. references]);
+    }
 
     public RoslynTestProject WithLanguageVersion(LanguageVersion value)
     {
@@ -38,7 +45,22 @@ public sealed record RoslynTestProject
 
     public RoslynTestProject WithNullable(NullableContextOptions value)
     {
-        return this with { Nullable = value };
+        return WithCompilationOptions(options => options.WithNullableContextOptions(value));
+    }
+
+    public RoslynTestProject WithCompilationOptions(
+        Func<CSharpCompilationOptions, CSharpCompilationOptions> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        return this with { Options = change(Options) };
+    }
+
+    public RoslynTestProject WithReference(MetadataReference reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+
+        return this with { References = References.Add(reference) };
     }
 
     /// <summary>Adds a reference to an assembly unless the project already has it.</summary>
@@ -51,7 +73,17 @@ public sealed record RoslynTestProject
             .Any(reference => reference.FilePath == assembly.Location);
         return isReferenced
             ? this
-            : this with { References = References.Add(MetadataReference.CreateFromFile(assembly.Location)) };
+            : WithReference(MetadataReference.CreateFromFile(assembly.Location));
+    }
+
+    /// <summary>Compiles source in this project into an assembly which tests can reference.</summary>
+    public MetadataReference CompileReference(string assemblyName, string source)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(assemblyName);
+
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion));
+        var compilation = CSharpCompilation.Create(assemblyName, [tree], References, Options);
+        return MetadataReference.CreateFromImage(TestProgram.Emit(compilation));
     }
 
     private static ImmutableArray<MetadataReference> ReadPlatformReferences()

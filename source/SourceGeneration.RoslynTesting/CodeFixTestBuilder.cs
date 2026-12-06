@@ -61,6 +61,26 @@ public sealed class CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier>
         return Define(Definition with { CodeFixes = Definition.CodeFixes.AddRange(values) });
     }
 
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectFixes(DiagnosticDescriptor, TestSpan, string[])"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectFixes(
+        DiagnosticDescriptor rule,
+        TestSpan? span,
+        params string[] equivalenceKeys)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+
+        return ExpectFixes(rule.Id, span, equivalenceKeys);
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectFixes(DiagnosticDescriptor, TestSpan, string[])"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectFixes(
+        string id,
+        TestSpan? span,
+        params string[] equivalenceKeys)
+    {
+        return Expect(point => point.WithOfferedFixes(id, span, equivalenceKeys));
+    }
+
     /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectNoFix(DiagnosticDescriptor, TestSpan, string)"/>
     public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectNoFix(
         DiagnosticDescriptor rule,
@@ -93,7 +113,7 @@ public sealed class CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier>
         return CreateChain().Fix(id, equivalenceKey);
     }
 
-    public async Task RunAsync()
+    public async Task<TestOutcome> RunAsync()
     {
         if (fixedCode is null && !Original.HasExpectations)
         {
@@ -103,11 +123,12 @@ public sealed class CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier>
 
         if (fixedCode is null)
         {
-            await CreateChain().RunAsync();
-            return;
+            return await CreateChain().RunAsync();
         }
 
-        await RoslynTest<TVerifier>.CreatePinned(Definition, Original, fixedCode, equivalenceKey).RunAsync();
+        return await RoslynTest<TVerifier>
+            .CreatePinned(Definition, Original, fixedCode, equivalenceKey)
+            .RunToOutcomeAsync();
     }
 
     private CodeFixChain<TVerifier> CreateChain()
