@@ -75,7 +75,7 @@ for role in ["SourceGeneratorTests", "AnalyzerTests", "CodeFixTests", "RoslynTes
 helper_assets = json.loads((consumer / "RoslynTesting/obj/project.assets.json").read_text())
 helper_dependencies = helper_assets["project"]["frameworks"]["net10.0"]["dependencies"]
 assert "System.Security.Cryptography.Pkcs" not in helper_dependencies, helper_dependencies
-helper = helper_assets["targets"]["net10.0"]["Anton.SourceGeneration.RoslynTesting/1.0.1"]
+helper = helper_assets["targets"]["net10.0"]["Anton.SourceGeneration.RoslynTesting/1.1.0"]
 assert helper["dependencies"]["System.Security.Cryptography.Pkcs"] == "9.0.21", helper
 
 assets = json.loads((consumer / "ExplicitPackages/obj/project.assets.json").read_text())
@@ -122,10 +122,10 @@ forbidden = {
 assert not packages & forbidden, packages & forbidden
 
 expected = {
-    "Anton.SourceGeneration.RoslynTesting.1.0.1.nupkg": {
+    "Anton.SourceGeneration.RoslynTesting.1.1.0.nupkg": {
         "lib/net10.0/Anton.SourceGeneration.RoslynTesting.dll",
     },
-    "Anton.SourceGeneration.Sdk.1.1.1.nupkg": {
+    "Anton.SourceGeneration.Sdk.1.1.2.nupkg": {
         "Sdk/Sdk.props",
         "Sdk/Sdk.targets",
     },

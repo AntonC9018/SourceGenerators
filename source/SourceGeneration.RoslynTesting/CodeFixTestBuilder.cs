@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 
@@ -23,69 +22,117 @@ public static class CodeFixTestBuilder
 }
 
 public sealed class CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier>
+    : RoslynTestBuilder<CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier>>
     where TAnalyzer : DiagnosticAnalyzer, new()
     where TCodeFix : CodeFixProvider, new()
     where TVerifier : IVerifier, new()
 {
-    private readonly List<DiagnosticResult> additionalDiagnostics = [];
-    private TestCode? source;
     private string? fixedCode;
+    private string? equivalenceKey;
 
-    internal CodeFixTestBuilder()
+    public CodeFixTestBuilder()
+        : this(project: null)
     {
     }
 
-    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> WithSource(TestCode value)
+    public CodeFixTestBuilder(RoslynTestProject? project)
+        : base(new TestDefinition(project, [new TAnalyzer()], [new TCodeFix()]))
     {
-        ArgumentNullException.ThrowIfNull(value);
-
-        source = value;
-        return this;
     }
 
-    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> WithFixedCode(string value)
+    /// <summary>
+    /// Sets the code after all fixes. Roslyn testing then also checks Fix All in every scope and
+    /// that the fixed code compiles. The key selects one of several offered fixes.
+    /// </summary>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> WithFixedCode(
+        string value,
+        string? equivalenceKey = null)
     {
         ArgumentNullException.ThrowIfNull(value);
 
         fixedCode = value;
+        this.equivalenceKey = equivalenceKey;
         return this;
     }
 
-    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectDiagnostic(
-        DiagnosticResult expected)
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> WithAdditionalCodeFixes(
+        params CodeFixProvider[] values)
     {
-        additionalDiagnostics.Add(expected);
-        return this;
+        return Define(Definition with { CodeFixes = Definition.CodeFixes.AddRange(values) });
     }
 
-    public async Task RunAsync()
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectFixes(DiagnosticDescriptor, TestSpan, string[])"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectFixes(
+        DiagnosticDescriptor rule,
+        TestSpan? span,
+        params string[] equivalenceKeys)
     {
-        if (source is null)
+        ArgumentNullException.ThrowIfNull(rule);
+
+        return ExpectFixes(rule.Id, span, equivalenceKeys);
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectFixes(DiagnosticDescriptor, TestSpan, string[])"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectFixes(
+        string id,
+        TestSpan? span,
+        params string[] equivalenceKeys)
+    {
+        return Expect(point => point.WithOfferedFixes(id, span, equivalenceKeys));
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectNoFix(DiagnosticDescriptor, TestSpan, string)"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectNoFix(
+        DiagnosticDescriptor rule,
+        TestSpan? span = null,
+        string? equivalenceKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+
+        return ExpectNoFix(rule.Id, span, equivalenceKey);
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.ExpectNoFix(DiagnosticDescriptor, TestSpan, string)"/>
+    public CodeFixTestBuilder<TAnalyzer, TCodeFix, TVerifier> ExpectNoFix(
+        string id,
+        TestSpan? span = null,
+        string? equivalenceKey = null)
+    {
+        return Expect(point => point.WithUnavailableFix(id, span, equivalenceKey));
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.Fix(DiagnosticDescriptor, string)"/>
+    public CodeFixSelection<TVerifier> Fix(DiagnosticDescriptor rule, string? equivalenceKey = null)
+    {
+        return CreateChain().Fix(rule, equivalenceKey);
+    }
+
+    /// <inheritdoc cref="CodeFixChain{TVerifier}.Fix(DiagnosticDescriptor, string)"/>
+    public CodeFixSelection<TVerifier> Fix(string id, string? equivalenceKey = null)
+    {
+        return CreateChain().Fix(id, equivalenceKey);
+    }
+
+    public async Task<TestOutcome> RunAsync()
+    {
+        if (fixedCode is null && !Original.HasExpectations)
         {
-            throw new InvalidOperationException("Configure source code before running the code fix test.");
+            throw new InvalidOperationException(
+                "Configure fixed code, apply a fix, or declare an expectation before running the code fix test.");
         }
 
         if (fixedCode is null)
         {
-            throw new InvalidOperationException("Configure fixed code before running the code fix test.");
+            return await CreateChain().RunAsync();
         }
 
-        var test = new CSharpCodeFixTest<TAnalyzer, TCodeFix, TVerifier>
-        {
-            TestCode = source.Source,
-            FixedCode = fixedCode,
-        };
+        return await RoslynTest<TVerifier>
+            .CreatePinned(Definition, Original, fixedCode, equivalenceKey)
+            .RunToOutcomeAsync();
+    }
 
-        foreach (var expected in source.ExpectedDiagnostics)
-        {
-            test.ExpectedDiagnostics.Add(expected);
-        }
-
-        foreach (var expected in additionalDiagnostics)
-        {
-            test.ExpectedDiagnostics.Add(expected);
-        }
-
-        await test.RunAsync();
+    private CodeFixChain<TVerifier> CreateChain()
+    {
+        return new CodeFixChain<TVerifier>(Definition, [Original]);
     }
 }

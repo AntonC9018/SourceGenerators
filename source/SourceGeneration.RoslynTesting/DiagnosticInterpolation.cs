@@ -82,6 +82,16 @@ public static class DiagnosticMarkers
         return new DiagnosticInterpolation(source, rule.Id, expectation: null);
     }
 
+    /// <summary>Marks a named span as the span of an expected diagnostic.</summary>
+    public static DiagnosticInterpolation InterpolateDiagnostic(
+        TestSpan span,
+        DiagnosticDescriptor rule)
+    {
+        ArgumentNullException.ThrowIfNull(span);
+
+        return InterpolateDiagnostic(span.ToString(), rule);
+    }
+
     public static DiagnosticInterpolation InterpolateDiagnostic(
         string source,
         DiagnosticExpectation expectation)

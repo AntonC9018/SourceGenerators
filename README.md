@@ -12,9 +12,9 @@ Licensed under MIT.
 - **`Anton.SourceGeneration.Sdk`**: an MSBuild Project SDK for generators, analyzers,
   code fixes, their tests, and analyzer packages.
 - **`Anton.SourceGeneration`**: helper library for writing generators.
-- **`Anton.SourceGeneration.RoslynTesting`**: test builders and `TestCode`
+- **`Anton.SourceGeneration.RoslynTesting`**: test builders with named spans and fix chains
   ([README](source/SourceGeneration.RoslynTesting/README.md)).
-  SDK 1.1.1 and RoslynTesting 1.0.1 pin patched testing dependencies;
+  SDK 1.1.1 and RoslynTesting 1.0.1 or later pin patched testing dependencies;
   see [testing dependencies](docs/testing-dependencies.md) for upgrading from 1.1.0.
 - **`Anton.SourceGeneration.PackageTesting`**: `LocalNuGetPackageTester` packs a project,
   restores it in a fresh consumer, and verifies diagnostics, code fixes, and builds
@@ -25,7 +25,7 @@ Licensed under MIT.
 Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.1" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.2" />
 ```
 
 The project file name selects its role. For a product named `MyRules`:
