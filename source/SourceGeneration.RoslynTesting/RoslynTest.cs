@@ -60,6 +60,8 @@ internal sealed class RoslynTest<TVerifier>
             ReferenceAssemblies = new ReferenceAssemblies("net10.0");
             TestState.AdditionalReferences.AddRange(project.References);
             TestState.OutputKind = project.Options.OutputKind;
+            // Like a build without a documentation file.
+            TestState.DocumentationMode = DocumentationMode.Parse;
         }
 
         foreach (var additional in definition.AdditionalProjects)
