@@ -1,6 +1,6 @@
 # Shared testing dependencies
 
-SDK 1.1.1 and `Anton.SourceGeneration.RoslynTesting` 1.0.1 address
+SDK 1.1.1 and `Anton.SourceGeneration.RoslynTesting` 1.0.1 and later address
 [SourceGenerators #12](https://github.com/AntonC9018/SourceGenerators/issues/12).
 The repair is a dependency requirement at the shared source; consumers do not
 need `NoWarn`, `WarningsNotAsErrors`, `NuGetAuditSuppress`, or disabled auditing.
@@ -9,8 +9,8 @@ need `NoWarn`, `WarningsNotAsErrors`, `NuGetAuditSuppress`, or disabled auditing
 
 The tested combination keeps the existing compiler and testing APIs:
 
-- `Anton.SourceGeneration.Sdk` 1.1.1, with `Anton.SourceGeneration.RoslynTesting`
-  1.0.1 for analyzer and code-fix tests.
+- `Anton.SourceGeneration.Sdk` 1.1.2, with `Anton.SourceGeneration.RoslynTesting`
+  1.1.0 for analyzer and code-fix tests.
 - `Microsoft.CodeAnalysis.CSharp` and `.CSharp.Workspaces` 4.10.0.
 - Roslyn Testing packages (`Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`,
   `.CodeFix.Testing`, and `.SourceGenerators.Testing`) 1.1.4.
@@ -41,11 +41,11 @@ do not gain this test-only dependency.
 After publication, change versioned project SDK declarations to:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.1" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.2" />
 ```
 
 For direct helper consumers, upgrade the package reference to
-`Anton.SourceGeneration.RoslynTesting` 1.0.1. Analyzer/code-fix test consumers
+`Anton.SourceGeneration.RoslynTesting` 1.1.0. Analyzer/code-fix test consumers
 temporarily staying on SDK 1.1.0 can set `AntonRoslynTestingVersion` to `1.0.1`
 in their project or `Directory.Build.props`, or pass
 `-p:AntonRoslynTestingVersion=1.0.1` while validating a local feed. This selects
@@ -72,7 +72,7 @@ Run from the SourceGenerators repository root:
 ./build/test-sdk-consumer.sh
 ```
 
-This packs SDK 1.1.1 and helper 1.0.1 into a temporary feed, copies fixtures
+This packs the SDK and the helper into a temporary feed, copies fixtures
 outside the repository, and uses an empty NuGet package cache. It separately
 restores, builds, and tests the SDK roles and an ordinary `Microsoft.NET.Sdk`
 project using only the helper package for Roslyn testing dependencies. The
