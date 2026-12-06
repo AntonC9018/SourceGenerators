@@ -76,14 +76,17 @@ public sealed record RoslynTestProject
             : WithReference(MetadataReference.CreateFromFile(assembly.Location));
     }
 
-    /// <summary>Compiles source in this project into an assembly which tests can reference.</summary>
+    /// <summary>
+    /// Compiles source in this project into an in-memory assembly which tests can reference and
+    /// execute through <c>ExpectOutput</c> or <c>ExpectSameOutput</c>.
+    /// </summary>
     public MetadataReference CompileReference(string assemblyName, string source)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(assemblyName);
 
         var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion));
         var compilation = CSharpCompilation.Create(assemblyName, [tree], References, Options);
-        return MetadataReference.CreateFromImage(TestProgram.Emit(compilation));
+        return TestProgram.CreateReference(assemblyName, TestProgram.Emit(compilation));
     }
 
     private static ImmutableArray<MetadataReference> ReadPlatformReferences()

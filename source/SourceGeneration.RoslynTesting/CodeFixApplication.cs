@@ -22,13 +22,22 @@ internal static class CodeFixApplication
         IEnumerable<CodeFixProvider> providers,
         CancellationToken cancellationToken)
     {
-        var actions = ImmutableArray.CreateBuilder<CodeAction>();
+        var offered = await GetOfferedActionsAsync(finding, providers, cancellationToken);
+        return offered.Select(item => item.Action).ToImmutableArray();
+    }
+
+    private static async Task<ImmutableArray<OfferedAction>> GetOfferedActionsAsync(
+        Finding finding,
+        IEnumerable<CodeFixProvider> providers,
+        CancellationToken cancellationToken)
+    {
+        var actions = ImmutableArray.CreateBuilder<OfferedAction>();
         foreach (var provider in providers.Where(provider => CanFix(provider, finding)))
         {
             var context = new CodeFixContext(
                 finding.Document,
                 finding.Diagnostic,
-                (action, _) => actions.Add(action),
+                (action, _) => actions.Add(new OfferedAction(provider, action)),
                 cancellationToken);
             await provider.RegisterCodeFixesAsync(context);
         }
@@ -50,13 +59,7 @@ internal static class CodeFixApplication
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
-        var offered = await GetActionsAsync(finding, providers, cancellationToken);
-        var matching = offered.Where(action => key is null || action.EquivalenceKey == key).ToArray();
-        var requested = key is null ? "a single fix" : $"a single fix '{key}'";
-        verifier.True(
-            matching.Length == 1,
-            $"Expected {requested} for {finding.Diagnostic}, offered: {ListKeys(offered)}.");
-        return matching[0];
+        return (await SelectOfferedAsync(finding, providers, key, verifier, cancellationToken)).Action;
     }
 
     public static async Task<CodeAction> CreateFixAllAsync(
@@ -68,8 +71,26 @@ internal static class CodeFixApplication
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
-        var provider = providers.First(provider => CanFix(provider, finding));
-        key ??= (await SelectActionAsync(finding, [provider], key, verifier, cancellationToken)).EquivalenceKey;
+        var eligible = providers.Where(provider => CanFix(provider, finding)).ToArray();
+        CodeFixProvider provider;
+        if (key is null)
+        {
+            var selected = await SelectOfferedAsync(finding, eligible, key: null, verifier, cancellationToken);
+            provider = selected.Provider;
+            key = selected.Action.EquivalenceKey;
+        }
+        else
+        {
+            var offered = await GetOfferedActionsAsync(finding, eligible, cancellationToken);
+            var matching = offered.Where(item => item.Action.EquivalenceKey == key).ToArray();
+            verifier.True(
+                matching.Length <= 1,
+                $"Expected a single fix '{key}' for {finding.Diagnostic}, offered: {ListKeys(offered.Select(item => item.Action))}.");
+            provider = matching.Length == 1
+                ? matching[0].Provider
+                : eligible.First();
+        }
+
         var context = new FixAllContext(
             finding.Document,
             provider,
@@ -84,6 +105,24 @@ internal static class CodeFixApplication
         verifier.True(action is not null, $"Fix All offers nothing for {finding.Diagnostic.Id}.");
         return action!;
     }
+
+    private static async Task<OfferedAction> SelectOfferedAsync(
+        Finding finding,
+        IEnumerable<CodeFixProvider> providers,
+        string? key,
+        IVerifier verifier,
+        CancellationToken cancellationToken)
+    {
+        var offered = await GetOfferedActionsAsync(finding, providers, cancellationToken);
+        var matching = offered.Where(item => key is null || item.Action.EquivalenceKey == key).ToArray();
+        var requested = key is null ? "a single fix" : $"a single fix '{key}'";
+        verifier.True(
+            matching.Length == 1,
+            $"Expected {requested} for {finding.Diagnostic}, offered: {ListKeys(offered.Select(item => item.Action))}.");
+        return matching[0];
+    }
+
+    private sealed record OfferedAction(CodeFixProvider Provider, CodeAction Action);
 
     public static async Task<Solution> ApplyAsync(
         CodeAction action,

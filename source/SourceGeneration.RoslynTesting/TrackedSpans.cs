@@ -14,12 +14,12 @@ internal sealed class TrackedSpans
     private readonly Dictionary<string, TrackedSpan?> spans = [];
 
     /// <summary>Reads the spans of a file from its markup.</summary>
-    public void Add(string path, string markup)
+    public void Add(string projectName, string path, string markup)
     {
         TestFileMarkupParser.GetSpans(markup, out _, out ImmutableDictionary<string, ImmutableArray<TextSpan>> marked);
         foreach (var (marker, locations) in marked)
         {
-            spans[marker] = new TrackedSpan(path, locations[0]);
+            spans[marker] = new TrackedSpan(projectName, path, locations[0]);
         }
     }
 
@@ -37,11 +37,11 @@ internal sealed class TrackedSpans
             : (tracked, null);
     }
 
-    public void Move(string path, IReadOnlyCollection<TextChange> changes)
+    public void Move(string projectName, string path, IReadOnlyCollection<TextChange> changes)
     {
         foreach (var (marker, tracked) in spans.ToArray())
         {
-            if (tracked?.Path == path)
+            if (tracked?.ProjectName == projectName && tracked.Path == path)
             {
                 spans[marker] = Move(tracked.Span, changes) is { } moved
                     ? tracked with { Span = moved }
@@ -84,10 +84,12 @@ internal sealed class TrackedSpans
     }
 }
 
-internal sealed record TrackedSpan(string Path, TextSpan Span)
+internal sealed record TrackedSpan(string ProjectName, string Path, TextSpan Span)
 {
-    public bool IsAt(Location location)
+    public bool IsAt(Document document, Location location)
     {
-        return location.SourceTree?.FilePath == Path && location.SourceSpan == Span;
+        return document.Project.Name == ProjectName
+            && location.SourceTree?.FilePath == Path
+            && location.SourceSpan == Span;
     }
 }

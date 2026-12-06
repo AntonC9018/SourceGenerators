@@ -47,7 +47,7 @@ public sealed class TestOutcome
         var file = TestSource.Root(path);
         var document = Document.Project.Solution.Projects
             .SelectMany(project => project.Documents)
-            .Single(candidate => candidate.FilePath == file);
+            .Single(candidate => candidate.FilePath == path || candidate.FilePath == file);
         return (await document.GetTextAsync()).ToString();
     }
 }

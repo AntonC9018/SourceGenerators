@@ -211,10 +211,23 @@ internal sealed class RoslynTest<TVerifier>
 
     private void AddProject(TestSource source)
     {
-        var project = TestState.AdditionalProjects[Path.GetFileNameWithoutExtension(source.Path!)];
+        var baseName = Path.GetFileNameWithoutExtension(source.Path!);
+        var name = baseName;
+        var suffix = 2;
+        while (name == TestState.Name || TestState.AdditionalProjects.ContainsKey(name))
+        {
+            name = $"{baseName}_{suffix++}";
+        }
+
+        var project = TestState.AdditionalProjects[name];
         project.Sources.Add((source.Path!, source.Code.Source));
         project.AdditionalReferences.AddRange(TestState.AdditionalReferences);
         ExpectedDiagnostics.AddRange(source.Code.ExpectedDiagnostics);
+        if (TestState.Sources.Any(existing => existing.filename == source.Path))
+        {
+            // Roslyn testing's suppression and generated-code checks match files by path only.
+            TestBehaviors |= TestBehaviors.SkipSuppressionCheck | TestBehaviors.SkipGeneratedCodeCheck;
+        }
     }
 
     private void AddOriginalDiagnostic(ExpectedDiagnostic expected)
@@ -234,10 +247,17 @@ internal sealed class RoslynTest<TVerifier>
     /// <summary>Removes the markup from the sources and returns the diagnostics it declares.</summary>
     private ImmutableArray<DiagnosticResult> EvaluateOriginalSource()
     {
-        var additionalSources = TestState.AdditionalProjects.Values.SelectMany(project => project.Sources);
-        foreach (var (path, content) in TestState.Sources.Concat(additionalSources))
+        foreach (var (path, content) in TestState.Sources)
         {
-            spans.Add(path, content.ToString());
+            spans.Add(TestState.Name, path, content.ToString());
+        }
+
+        foreach (var (projectName, additionalProject) in TestState.AdditionalProjects)
+        {
+            foreach (var (path, content) in additionalProject.Sources)
+            {
+                spans.Add(projectName, path, content.ToString());
+            }
         }
 
         var analyzers = definition.Analyzers.ToArray();
@@ -330,12 +350,23 @@ internal sealed class RoslynTest<TVerifier>
         IReadOnlyCollection<DiagnosticResult> located,
         IEnumerable<Diagnostic> reported)
     {
-        var available = reported
-            .Where(diagnostic => !located.Any(result => Describes(result, diagnostic)))
-            .ToList();
-        foreach (var expectation in expectations)
+        var available = reported.ToList();
+        foreach (var result in located)
         {
-            var match = available.Find(diagnostic => diagnostic.Id == expectation.Result.Id);
+            var index = available.FindIndex(diagnostic => Describes(result, diagnostic));
+            if (index >= 0)
+            {
+                available.RemoveAt(index);
+            }
+        }
+
+        var ordered = expectations
+            .OrderBy(expectation => ChecksSeverity(expectation.Result) ? 0 : 1);
+        foreach (var expectation in ordered)
+        {
+            var match = available.Find(diagnostic =>
+                diagnostic.Id == expectation.Result.Id
+                && (!ChecksSeverity(expectation.Result) || diagnostic.Severity == expectation.Result.Severity));
             if (match is null || !match.Location.IsInSource)
             {
                 yield return expectation.Result;
@@ -347,6 +378,11 @@ internal sealed class RoslynTest<TVerifier>
         }
     }
 
+    private static bool ChecksSeverity(DiagnosticResult result)
+    {
+        return !result.Options.HasFlag(DiagnosticOptions.IgnoreSeverity);
+    }
+
     private static bool Describes(DiagnosticResult result, Diagnostic diagnostic)
     {
         if (result.Id != diagnostic.Id || !result.HasLocation)
@@ -354,9 +390,21 @@ internal sealed class RoslynTest<TVerifier>
             return false;
         }
 
+        if (ChecksSeverity(result) && result.Severity != diagnostic.Severity)
+        {
+            return false;
+        }
+
         var actual = diagnostic.Location.GetLineSpan();
-        var expected = result.Spans[0].Span;
-        return actual.Path == expected.Path && actual.StartLinePosition == expected.StartLinePosition;
+        var location = result.Spans[0];
+        var expected = location.Span;
+        if (actual.Path != expected.Path || actual.StartLinePosition != expected.StartLinePosition)
+        {
+            return false;
+        }
+
+        return location.Options.HasFlag(DiagnosticLocationOptions.IgnoreLength)
+            || actual.EndLinePosition == expected.EndLinePosition;
     }
 
     private async Task CheckFixesAndCompilationAsync(
@@ -436,11 +484,24 @@ internal sealed class RoslynTest<TVerifier>
     {
         var findings = await FindAllAsync(step.DiagnosticId, verifier, cancellationToken);
         verifier.True(!findings.IsEmpty, $"There is no {step.DiagnosticId} to fix.");
-        for (var count = 0; !findings.IsEmpty; count++)
+        var lowestCount = findings.Length;
+        var stalled = 0;
+        while (!findings.IsEmpty)
         {
-            verifier.True(count < MaxRepeatedFixes, $"{MaxRepeatedFixes} fixes did not remove {step.DiagnosticId}.");
+            verifier.True(
+                stalled < MaxRepeatedFixes,
+                $"{MaxRepeatedFixes} fixes did not reduce {step.DiagnosticId} below {lowestCount}.");
             await ApplyToAsync(findings[0], step.Key, verifier, cancellationToken);
             findings = await FindAllAsync(step.DiagnosticId, verifier, cancellationToken);
+            if (findings.Length < lowestCount)
+            {
+                lowestCount = findings.Length;
+                stalled = 0;
+            }
+            else
+            {
+                stalled++;
+            }
         }
     }
 
@@ -464,7 +525,9 @@ internal sealed class RoslynTest<TVerifier>
     {
         var findings = await FindAllAsync(step.DiagnosticId, verifier, cancellationToken);
         verifier.True(!findings.IsEmpty, $"There is no {step.DiagnosticId} to fix.");
-        var start = findings.FirstOrDefault(finding => finding.Document.FilePath == Current.Sources[0].filename)
+        var start = findings.FirstOrDefault(finding =>
+                finding.Document.Project.Name == Current.Name
+                && finding.Document.FilePath == Current.Sources[0].filename)
             ?? findings[0];
         var action = await CodeFixApplication.CreateFixAllAsync(
             start,
@@ -495,18 +558,29 @@ internal sealed class RoslynTest<TVerifier>
         Solution changed,
         CancellationToken cancellationToken)
     {
-        var documents = previous.Projects.SelectMany(project => project.Documents).ToArray();
+        var previousProject = previous.Projects.Single(project => project.Name == state.Name);
+        var changedProject = changed.GetProject(previousProject.Id)
+            ?? throw new NotSupportedException($"The fix removes project '{state.Name}'.");
+        var handled = new HashSet<DocumentId>();
         var sources = ImmutableArray.CreateBuilder<(string, SourceText)>();
         foreach (var (path, _) in state.Sources)
         {
-            var document = documents.Single(candidate => candidate.FilePath == path);
-            var edited = changed.GetDocument(document.Id)
+            var document = previousProject.Documents.Single(candidate => candidate.FilePath == path);
+            handled.Add(document.Id);
+            var edited = changedProject.GetDocument(document.Id)
                 ?? throw new NotSupportedException($"The fix removes '{path}'.");
             var changes = await edited.GetTextChangesAsync(document, cancellationToken);
-            spans.Move(path, changes.ToArray());
+            spans.Move(state.Name, path, changes.ToArray());
 
             // Plain text discards the syntax tree built by the fix, as saving the file would.
             var text = await edited.GetTextAsync(cancellationToken);
+            sources.Add((path, SourceText.From(text.ToString())));
+        }
+
+        foreach (var added in changedProject.Documents.Where(document => !handled.Contains(document.Id)))
+        {
+            var path = added.FilePath ?? added.Name;
+            var text = await added.GetTextAsync(cancellationToken);
             sources.Add((path, SourceText.From(text.ToString())));
         }
 
@@ -527,7 +601,7 @@ internal sealed class RoslynTest<TVerifier>
         }
 
         var target = FindSpan(span, verifier);
-        var finding = findings.FirstOrDefault(candidate => target.IsAt(candidate.Diagnostic.Location));
+        var finding = findings.FirstOrDefault(candidate => target.IsAt(candidate.Document, candidate.Diagnostic.Location));
         verifier.True(finding is not null, $"There is no {id} at '{span.Text}'.{List(findings)}");
         return finding!;
     }
@@ -581,11 +655,10 @@ internal sealed class RoslynTest<TVerifier>
 
     private DiagnosticResult At(DiagnosticResult result, TrackedSpan span)
     {
-        var text = additionalProjects
+        var project = additionalProjects
             .Prepend(Current)
-            .SelectMany(project => project.Sources)
-            .First(source => source.filename == span.Path)
-            .content;
+            .Single(candidate => candidate.Name == span.ProjectName);
+        var text = project.Sources.First(source => source.filename == span.Path).content;
         return At(result, new FileLinePositionSpan(span.Path, text.Lines.GetLinePositionSpan(span.Span)));
     }
 

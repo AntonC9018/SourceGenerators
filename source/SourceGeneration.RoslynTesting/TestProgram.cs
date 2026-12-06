@@ -1,22 +1,41 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace SourceGeneration.Testing;
 
 /// <summary>Compiles and runs test source.</summary>
 internal static class TestProgram
 {
+    private static readonly ConditionalWeakTable<MetadataReference, CompiledAssembly> CompiledReferences = new();
+
+    private static readonly ImmutableHashSet<string> NullabilityWarnings = CSharpCommandLineParser.Default
+        .Parse(["-warnaserror+:nullable"], baseDirectory: null, sdkDirectory: null)
+        .CompilationOptions
+        .SpecificDiagnosticOptions
+        .Keys
+        .ToImmutableHashSet(StringComparer.Ordinal);
+
     /// <summary>The compiler errors and nullability warnings.</summary>
     public static ImmutableArray<Diagnostic> GetErrors(Compilation compilation)
     {
         return compilation.GetDiagnostics()
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error || IsNullabilityWarning(diagnostic))
             .ToImmutableArray();
+    }
+
+    public static MetadataReference CreateReference(string assemblyName, ImmutableArray<byte> image)
+    {
+        var reference = MetadataReference.CreateFromImage(image);
+        CompiledReferences.Add(reference, new CompiledAssembly(assemblyName, image));
+        return reference;
     }
 
     public static ImmutableArray<byte> Emit(Compilation compilation)
@@ -37,7 +56,7 @@ internal static class TestProgram
     public static string Run(Compilation compilation)
     {
         using var assembly = new MemoryStream(Emit(compilation).ToArray());
-        var context = new AssemblyLoadContext(name: null, isCollectible: true);
+        var context = new RunLoadContext(compilation.References);
         try
         {
             var run = context.LoadFromStream(assembly)
@@ -59,6 +78,38 @@ internal static class TestProgram
 
     private static bool IsNullabilityWarning(Diagnostic diagnostic)
     {
-        return !diagnostic.IsSuppressed && diagnostic.Id.StartsWith("CS86", StringComparison.Ordinal);
+        return !diagnostic.IsSuppressed
+            && diagnostic.Severity == DiagnosticSeverity.Warning
+            && NullabilityWarnings.Contains(diagnostic.Id);
+    }
+
+    private sealed record CompiledAssembly(string Name, ImmutableArray<byte> Image);
+
+    private sealed class RunLoadContext : AssemblyLoadContext
+    {
+        private readonly Dictionary<string, ImmutableArray<byte>> inMemory = new(StringComparer.OrdinalIgnoreCase);
+
+        public RunLoadContext(IEnumerable<MetadataReference> references)
+            : base(isCollectible: true)
+        {
+            foreach (var reference in references)
+            {
+                if (CompiledReferences.TryGetValue(reference, out var compiled))
+                {
+                    inMemory[compiled.Name] = compiled.Image;
+                }
+            }
+        }
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            if (assemblyName.Name is { } name && inMemory.TryGetValue(name, out var image))
+            {
+                using var stream = new MemoryStream(image.ToArray());
+                return LoadFromStream(stream);
+            }
+
+            return null;
+        }
     }
 }

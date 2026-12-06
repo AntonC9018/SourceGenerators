@@ -1,9 +1,16 @@
 using System;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
+using Microsoft.CodeAnalysis.Text;
 using SourceGeneration.Testing;
 using Xunit;
 
@@ -290,6 +297,228 @@ public sealed class ProbeFixChainTests
             .RunAsync();
 
         Assert.Equal(fixedCode, outcome.Text);
+    }
+
+    [Fact]
+    public async Task FixAllUsesProviderOfferingTheSelectedKey()
+    {
+        var outcome = await new CodeFixTestBuilder<ProbeAnalyzer, NoOpCodeFix, DefaultVerifier>(Project)
+            .WithAdditionalCodeFixes(new ProbeCodeFix())
+            .WithSource(TestCode.Create($$"""
+                namespace A { class {{first}} { } }
+                namespace B { class {{second}} { } }
+                """))
+            .Fix(ProbeAnalyzer.Rule, nameof(ProbeCodeFix)).OnAll(FixAllScope.Document)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.DoesNotContain("BadName", outcome.Text);
+
+        var defaultKey = await new CodeFixTestBuilder<ProbeAnalyzer, NoOpCodeFix, DefaultVerifier>(Project)
+            .WithAdditionalCodeFixes(new ProbeCodeFix())
+            .WithSource(TestCode.Create($"namespace A {{ class {first} {{ }} }}"))
+            .Fix(ProbeAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.DoesNotContain("BadName", defaultKey.Text);
+    }
+
+    [Fact]
+    public async Task LocatedExpectationReservesExactSpanOnly()
+    {
+        var inner = TestSpan.Create("Foo");
+        await new AnalyzerTestBuilder<SameStartAnalyzer, DefaultVerifier>(Project)
+            .WithSource(TestCode.Create($$"""
+                class C
+                {
+                    static void Foo() { }
+                    static void M() => {{inner}}();
+                }
+                """))
+            .ExpectDiagnostic(SameStartAnalyzer.Rule, inner)
+            .ExpectDiagnostic(SameStartAnalyzer.Rule)
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task AnywhereExpectationsMatchExplicitSeveritiesFirst()
+    {
+        await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project)
+            .WithSource("Warn.cs", "class BadName { }")
+            .WithAdditionalSource("Err.cs", "namespace N { class BadName { } }")
+            .WithEditorConfig("root = true\n[Warn.cs]\ndotnet_diagnostic.PROBE001.severity = warning\n[Err.cs]\ndotnet_diagnostic.PROBE001.severity = error\n")
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, DiagnosticSeverity.Error)
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, DiagnosticSeverity.Warning)
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task OnEachFixesMoreThanFiftyIndependentFindings()
+    {
+        var source = string.Join(
+            Environment.NewLine,
+            Enumerable.Range(0, 55).Select(index => $"namespace N{index} {{ class BadName {{ }} }}"));
+
+        var outcome = await Create()
+            .WithSource(source)
+            .Fix(ProbeAnalyzer.Rule).OnEach()
+            .ExpectNoDiagnostics()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.DoesNotContain("BadName", outcome.Text);
+    }
+
+    [Fact]
+    public async Task FixAddingDocumentRetainsNewDocumentForLaterChecks()
+    {
+        var outcome = await new CodeFixTestBuilder<ProbeAnalyzer, AddHelperCodeFix, DefaultVerifier>(Project)
+            .WithSource(TestCode.Create($"class {first} {{ }}"))
+            .Fix(ProbeAnalyzer.Rule, nameof(AddHelperCodeFix)).OnSingle()
+            .ExpectCompiles()
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("class AddedHelper", await outcome.GetTextAsync("Helper.cs"));
+    }
+
+    [Fact]
+    public async Task SameFilePathInSeparateProjectsTracksEachProjectIndependently()
+    {
+        var outcome = await Create()
+            .WithSource("/Shared.cs", TestCode.Create($"class {first} {{ }}"))
+            .WithAdditionalProject("/Shared.cs", TestCode.Create($"class {second} {{ }}"))
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, first)
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, second)
+            .Fix(ProbeAnalyzer.Rule).On(first)
+            .ExpectDiagnostic(ProbeAnalyzer.Rule, second)
+            .Fix(ProbeAnalyzer.Rule).On(second)
+            .ExpectNoDiagnostics()
+            .ExpectCompiles()
+            .RunAsync();
+
+        Assert.Contains("GoodName", outcome.Text);
+    }
+
+    [Fact]
+    public async Task AdditionalProjectsWithSameFilenameStayIsolated()
+    {
+        await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project)
+            .WithSource("Main.cs", "class MainType { }")
+            .WithAdditionalProject("A/Common.cs", "class C { }")
+            .WithAdditionalProject("B/Common.cs", "class C { }")
+            .ExpectCompiles()
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task GetTextAsyncFindsUnrootedMainSource()
+    {
+        var outcome = await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project)
+            .WithSource("Main.cs", "class MainType { }")
+            .RunAsync();
+
+        Assert.Equal("class MainType { }", await outcome.GetTextAsync("Main.cs"));
+    }
+
+    [Fact]
+    public async Task ExpectOutputExecutesCodeUsingCompiledReference()
+    {
+        var library = Project.CompileReference(
+            "CompiledLib",
+            "public static class Greeter { public static string Hello() => \"from-lib\"; }");
+
+        await Create()
+            .InProject(Project.WithReference(library))
+            .WithSource("public class C { public static string Run() => Greeter.Hello(); } class BadName { }")
+            .ExpectOutput("from-lib")
+            .Fix(ProbeAnalyzer.Rule).OnSingle()
+            .ExpectSameOutput()
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task ExpectCompilesReportsCs8762NullabilityWarning()
+    {
+        const string source = """
+            using System.Diagnostics.CodeAnalysis;
+            class C
+            {
+                static bool TryGet([NotNullWhen(true)] out string? value)
+                {
+                    value = null;
+                    return true;
+                }
+            }
+            class BadName { }
+            """;
+
+        var outcome = await Create()
+            .WithSource(source)
+            .Fix(ProbeAnalyzer.Rule).OnSingle()
+            .RunAsync();
+        Assert.Contains(outcome.CompilerErrors, diagnostic => diagnostic.Id == "CS8762");
+        await Fails("CS8762", Create().WithSource(source).Fix(ProbeAnalyzer.Rule).OnSingle().ExpectCompiles());
+    }
+
+    private sealed class NoOpCodeFix : CodeFixProvider
+    {
+        public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
+
+        public override FixAllProvider? GetFixAllProvider() => null;
+
+        public override Task RegisterCodeFixesAsync(CodeFixContext context) => Task.CompletedTask;
+    }
+
+#pragma warning disable RS1036, RS2008
+    [DiagnosticAnalyzer(LanguageNames.CSharp)]
+    private sealed class SameStartAnalyzer : DiagnosticAnalyzer
+    {
+        public static readonly DiagnosticDescriptor Rule = new(
+            "SAME001", "Same start", "Same start", "Test", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+        public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+
+        public override void Initialize(AnalysisContext context)
+        {
+            context.EnableConcurrentExecution();
+            context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+            context.RegisterSyntaxNodeAction(
+                syntaxContext =>
+                {
+                    var invocation = (InvocationExpressionSyntax)syntaxContext.Node;
+                    syntaxContext.ReportDiagnostic(Diagnostic.Create(Rule, invocation.Expression.GetLocation()));
+                    syntaxContext.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation()));
+                },
+                SyntaxKind.InvocationExpression);
+        }
+    }
+#pragma warning restore RS1036, RS2008
+
+    private sealed class AddHelperCodeFix : CodeFixProvider
+    {
+        public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
+
+        public override FixAllProvider? GetFixAllProvider() => null;
+
+        public override Task RegisterCodeFixesAsync(CodeFixContext context)
+        {
+            context.RegisterCodeFix(
+                CodeAction.Create(
+                    "Add helper",
+                    cancellationToken => AddHelperAsync(context.Document, cancellationToken),
+                    nameof(AddHelperCodeFix)),
+                context.Diagnostics[0]);
+            return Task.CompletedTask;
+        }
+
+        private static async Task<Solution> AddHelperAsync(Document document, CancellationToken cancellationToken)
+        {
+            var text = (await document.GetTextAsync(cancellationToken)).ToString();
+            var updated = document.WithText(SourceText.From(text.Replace("BadName", "GoodName") + " class Use : AddedHelper { }"));
+            return updated.Project.AddDocument("Helper.cs", "class AddedHelper { }", filePath: "/Helper.cs").Project.Solution;
+        }
     }
 
     private static CodeFixTestBuilder<ProbeAnalyzer, ProbeCodeFix, DefaultVerifier> Create()
