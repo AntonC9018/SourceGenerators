@@ -37,12 +37,29 @@ internal static class CodeFixApplication
             var context = new CodeFixContext(
                 finding.Document,
                 finding.Diagnostic,
-                (action, _) => actions.Add(new OfferedAction(provider, action)),
+                (action, _) => actions.AddRange(Expand(provider, action)),
                 cancellationToken);
             await provider.RegisterCodeFixesAsync(context);
         }
 
         return actions.ToImmutable();
+    }
+
+    private static IEnumerable<OfferedAction> Expand(CodeFixProvider provider, CodeAction action)
+    {
+        if (action.NestedActions.IsEmpty)
+        {
+            yield return new OfferedAction(provider, action);
+            yield break;
+        }
+
+        foreach (var nested in action.NestedActions)
+        {
+            foreach (var expanded in Expand(provider, nested))
+            {
+                yield return expanded;
+            }
+        }
     }
 
     public static string ListKeys(IEnumerable<CodeAction> actions)

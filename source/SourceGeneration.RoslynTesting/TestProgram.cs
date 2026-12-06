@@ -112,6 +112,7 @@ internal static class TestProgram
     private sealed class RunLoadContext : AssemblyLoadContext
     {
         private readonly Dictionary<string, ImmutableArray<byte>> inMemory = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> filePaths = [];
 
         public RunLoadContext(IEnumerable<MetadataReference> references)
             : base(isCollectible: true)
@@ -122,7 +123,13 @@ internal static class TestProgram
                 {
                     inMemory[compiled.Name] = compiled.Image;
                 }
+                else if (reference is PortableExecutableReference { FilePath: { } path } && File.Exists(path))
+                {
+                    filePaths.Add(path);
+                }
             }
+
+            Resolving += ResolveExternalFile;
         }
 
         protected override Assembly? Load(AssemblyName assemblyName)
@@ -134,6 +141,43 @@ internal static class TestProgram
             }
 
             return null;
+        }
+
+        private Assembly? ResolveExternalFile(AssemblyLoadContext context, AssemblyName assemblyName)
+        {
+            if (assemblyName.Name is null)
+            {
+                return null;
+            }
+
+            foreach (var path in filePaths)
+            {
+                if (MatchesAssemblyName(path, assemblyName.Name))
+                {
+                    return LoadFromAssemblyPath(path);
+                }
+            }
+
+            return null;
+        }
+
+        private static bool MatchesAssemblyName(string path, string expectedName)
+        {
+            try
+            {
+                return string.Equals(
+                    AssemblyName.GetAssemblyName(path).Name,
+                    expectedName,
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch (BadImageFormatException)
+            {
+                return false;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
         }
     }
 }

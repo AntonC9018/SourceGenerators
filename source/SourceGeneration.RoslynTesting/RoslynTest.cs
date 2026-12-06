@@ -568,6 +568,7 @@ internal sealed class RoslynTest<TVerifier>
         var previousProject = previous.Projects.Single(project => project.Name == state.Name);
         var changedProject = changed.GetProject(previousProject.Id)
             ?? throw new NotSupportedException($"The fix removes project '{state.Name}'.");
+        await EnsureProjectMetadataUnchangedAsync(previousProject, changedProject, cancellationToken);
         var handled = new HashSet<DocumentId>();
         var sources = ImmutableArray.CreateBuilder<(string, SourceText)>();
         foreach (var (path, _) in state.Sources)
@@ -599,6 +600,36 @@ internal sealed class RoslynTest<TVerifier>
         }
 
         return state.WithSources(sources.ToImmutable());
+    }
+
+    private static async Task EnsureProjectMetadataUnchangedAsync(
+        Project previous,
+        Project changed,
+        CancellationToken cancellationToken)
+    {
+        var previousConfigs = previous.AnalyzerConfigDocuments.ToArray();
+        var changedConfigs = changed.AnalyzerConfigDocuments.ToArray();
+        if (!previous.MetadataReferences.SequenceEqual(changed.MetadataReferences)
+            || !previous.ProjectReferences.SequenceEqual(changed.ProjectReferences)
+            || !Equals(previous.CompilationOptions, changed.CompilationOptions)
+            || !Equals(previous.ParseOptions, changed.ParseOptions)
+            || !previousConfigs.Select(doc => doc.Id).SequenceEqual(changedConfigs.Select(doc => doc.Id)))
+        {
+            throw new NotSupportedException(
+                $"The fix changes project metadata, options, or analyzer config in '{previous.Name}', which fix chains do not preserve.");
+        }
+
+        foreach (var previousConfig in previousConfigs)
+        {
+            var changedConfig = changed.GetAnalyzerConfigDocument(previousConfig.Id)!;
+            var before = await previousConfig.GetTextAsync(cancellationToken);
+            var after = await changedConfig.GetTextAsync(cancellationToken);
+            if (!before.ContentEquals(after))
+            {
+                throw new NotSupportedException(
+                    $"The fix edits analyzer config '{previousConfig.FilePath}', which fix chains do not preserve.");
+            }
+        }
     }
 
     private async Task<Finding> FindAsync(

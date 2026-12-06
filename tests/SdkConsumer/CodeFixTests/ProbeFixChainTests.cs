@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -522,6 +523,71 @@ public sealed class ProbeFixChainTests
         Assert.Contains("BadName", await outcome.GetTextAsync("Shared", "/Shared.cs"));
     }
 
+    [Fact]
+    public async Task GroupedNestedFixActionsCanBeSelectedByKey()
+    {
+        var outcome = await new CodeFixTestBuilder<ProbeAnalyzer, GroupedCodeFix, DefaultVerifier>(Project)
+            .WithSource(TestCode.Create($"class {first} {{ }}"))
+            .ExpectFixes(ProbeAnalyzer.Rule, first, "Grouped.Rename")
+            .Fix(ProbeAnalyzer.Rule, "Grouped.Rename").On(first)
+            .ExpectNoDiagnostics()
+            .RunAsync();
+
+        Assert.Contains("GoodName", outcome.Text);
+    }
+
+    [Fact]
+    public async Task ExpectOutputExecutesCodeUsingFileBackedReference()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "roslyn-testing-ref-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var dllPath = Path.Combine(directory, "ExternalFileLib.dll");
+            var tree = CSharpSyntaxTree.ParseText("public static class FileGreeter { public static string Hello() => \"from-disk\"; }");
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path));
+            var compilation = CSharpCompilation.Create(
+                "ExternalFileLib",
+                [tree],
+                references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            Assert.True(compilation.Emit(dllPath).Success);
+
+            await Create()
+                .InProject(Project.WithReference(MetadataReference.CreateFromFile(dllPath)))
+                .WithSource("public class C { public static string Run() => FileGreeter.Hello(); } class BadName { }")
+                .ExpectOutput("from-disk")
+                .Fix(ProbeAnalyzer.Rule).OnSingle()
+                .ExpectSameOutput()
+                .RunAsync();
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FixChangingProjectOptionsThrowsNotSupported()
+    {
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            new CodeFixTestBuilder<ProbeAnalyzer, MutateOptionsCodeFix, DefaultVerifier>(Project)
+                .WithSource(TestCode.Create($"class {first} {{ }}"))
+                .Fix(ProbeAnalyzer.Rule, nameof(MutateOptionsCodeFix)).OnSingle()
+                .RunAsync());
+    }
+
     private sealed class NoOpCodeFix : CodeFixProvider
     {
         public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
@@ -629,6 +695,49 @@ public sealed class ProbeFixChainTests
             var updated = document.WithText(SourceText.From(text.Replace("BadName", "GoodName")));
             var extra = updated.Project.Documents.Single(candidate => candidate.FilePath == "/Extra.cs");
             return updated.Project.RemoveDocument(extra.Id).Solution;
+        }
+    }
+
+    private sealed class GroupedCodeFix : CodeFixProvider
+    {
+        public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
+
+        public override FixAllProvider? GetFixAllProvider() => null;
+
+        public override Task RegisterCodeFixesAsync(CodeFixContext context)
+        {
+            var child = CodeAction.Create(
+                "Rename",
+                async cancellationToken =>
+                {
+                    var text = (await context.Document.GetTextAsync(cancellationToken)).ToString();
+                    return context.Document.WithText(SourceText.From(text.Replace("BadName", "GoodName")));
+                },
+                "Grouped.Rename");
+            var group = CodeAction.Create("Group", [child], isInlinable: false);
+            context.RegisterCodeFix(group, context.Diagnostics[0]);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MutateOptionsCodeFix : CodeFixProvider
+    {
+        public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
+
+        public override FixAllProvider? GetFixAllProvider() => null;
+
+        public override Task RegisterCodeFixesAsync(CodeFixContext context)
+        {
+            context.RegisterCodeFix(
+                CodeAction.Create(
+                    "Mutate options",
+                    cancellationToken => Task.FromResult(
+                        context.Document.Project.Solution.WithProjectCompilationOptions(
+                            context.Document.Project.Id,
+                            context.Document.Project.CompilationOptions!.WithGeneralDiagnosticOption(ReportDiagnostic.Error))),
+                    nameof(MutateOptionsCodeFix)),
+                context.Diagnostics[0]);
+            return Task.CompletedTask;
         }
     }
 
