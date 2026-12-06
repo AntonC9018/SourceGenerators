@@ -72,24 +72,9 @@ internal static class CodeFixApplication
         CancellationToken cancellationToken)
     {
         var eligible = providers.Where(provider => CanFix(provider, finding)).ToArray();
-        CodeFixProvider provider;
-        if (key is null)
-        {
-            var selected = await SelectOfferedAsync(finding, eligible, key: null, verifier, cancellationToken);
-            provider = selected.Provider;
-            key = selected.Action.EquivalenceKey;
-        }
-        else
-        {
-            var offered = await GetOfferedActionsAsync(finding, eligible, cancellationToken);
-            var matching = offered.Where(item => item.Action.EquivalenceKey == key).ToArray();
-            verifier.True(
-                matching.Length <= 1,
-                $"Expected a single fix '{key}' for {finding.Diagnostic}, offered: {ListKeys(offered.Select(item => item.Action))}.");
-            provider = matching.Length == 1
-                ? matching[0].Provider
-                : eligible.First();
-        }
+        var selected = await SelectOfferedAsync(finding, eligible, key, verifier, cancellationToken);
+        var provider = selected.Provider;
+        key ??= selected.Action.EquivalenceKey;
 
         var context = new FixAllContext(
             finding.Document,

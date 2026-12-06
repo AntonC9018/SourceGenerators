@@ -45,8 +45,34 @@ public sealed class TestOutcome
     public async Task<string> GetTextAsync(string path)
     {
         var file = TestSource.Root(path);
-        var document = Document.Project.Solution.Projects
+        var matches = Document.Project.Solution.Projects
             .SelectMany(project => project.Documents)
+            .Where(candidate => candidate.FilePath == path || candidate.FilePath == file)
+            .ToArray();
+        if (matches.Length == 0)
+        {
+            throw new InvalidOperationException($"No document named '{path}' exists in the test solution.");
+        }
+
+        if (matches.Length > 1)
+        {
+            var projects = string.Join(", ", matches.Select(candidate => $"'{candidate.Project.Name}'"));
+            throw new InvalidOperationException(
+                $"Multiple projects contain '{path}' ({projects}). Pass the project name to GetTextAsync(projectName, path).");
+        }
+
+        return (await matches[0].GetTextAsync()).ToString();
+    }
+
+    /// <summary>The text of a file in a specific project.</summary>
+    public async Task<string> GetTextAsync(string projectName, string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectName);
+
+        var file = TestSource.Root(path);
+        var project = Document.Project.Solution.Projects
+            .Single(candidate => candidate.Name == projectName);
+        var document = project.Documents
             .Single(candidate => candidate.FilePath == path || candidate.FilePath == file);
         return (await document.GetTextAsync()).ToString();
     }

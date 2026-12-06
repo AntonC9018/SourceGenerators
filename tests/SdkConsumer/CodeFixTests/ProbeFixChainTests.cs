@@ -462,6 +462,66 @@ public sealed class ProbeFixChainTests
         await Fails("CS8762", Create().WithSource(source).Fix(ProbeAnalyzer.Rule).OnSingle().ExpectCompiles());
     }
 
+    [Fact]
+    public async Task FixAllRejectsUnofferedKey()
+    {
+        await Fails(
+            "offered: 'ProbeCodeFix'",
+            TwoFindings().Fix(ProbeAnalyzer.Rule, "UnknownKey").OnAll(FixAllScope.Document));
+    }
+
+    [Fact]
+    public async Task OutcomeIncludesAdditionalProjectCompilerErrors()
+    {
+        var outcome = await new AnalyzerTestBuilder<ProbeAnalyzer, DefaultVerifier>(Project)
+            .AllowCompilerErrors()
+            .WithSource("class Ok { }")
+            .WithAdditionalProject("Broken.cs", "class Broken : MissingType { }")
+            .RunAsync();
+
+        Assert.Contains(outcome.CompilerErrors, diagnostic => diagnostic.Id == "CS0246");
+    }
+
+    [Fact]
+    public async Task FixAllHandlesProjectLevelDiagnosticAlongsideSourceFinding()
+    {
+        await new CodeFixTestBuilder<ProjectLevelAnalyzer, ProbeCodeFix, DefaultVerifier>(Project)
+            .WithAdditionalAnalyzers(new ProbeAnalyzer())
+            .WithSource(TestCode.Create($"class {first} {{ }}"))
+            .Fix(ProbeAnalyzer.Rule).OnAll(FixAllScope.Document)
+            .ExpectDiagnostic(ProjectLevelAnalyzer.Rule)
+            .RunAsync();
+    }
+
+    [Fact]
+    public async Task FixRemovingAdditionalSourceDropsFileAndInvalidatesItsSpans()
+    {
+        var extra = TestSpan.Create("Extra");
+        var outcome = await new CodeFixTestBuilder<ProbeAnalyzer, RemoveAdditionalCodeFix, DefaultVerifier>(Project)
+            .WithSource(TestCode.Create($"class {first} {{ }}"))
+            .WithAdditionalSource("Extra.cs", TestCode.Create($"class {extra} {{ }}"))
+            .Fix(ProbeAnalyzer.Rule, nameof(RemoveAdditionalCodeFix)).OnSingle()
+            .ExpectNoDiagnostics()
+            .ExpectCompiles()
+            .RunAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outcome.GetTextAsync("Extra.cs"));
+    }
+
+    [Fact]
+    public async Task GetTextAsyncDisambiguatesDuplicatePathsByProjectName()
+    {
+        var outcome = await Create()
+            .WithSource("/Shared.cs", TestCode.Create($"class {first} {{ }}"))
+            .WithAdditionalProject("/Shared.cs", TestCode.Create($"class {second} {{ }}"))
+            .Fix(ProbeAnalyzer.Rule).On(first)
+            .RunAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => outcome.GetTextAsync("/Shared.cs"));
+        Assert.Contains("GoodName", await outcome.GetTextAsync("TestProject", "/Shared.cs"));
+        Assert.Contains("BadName", await outcome.GetTextAsync("Shared", "/Shared.cs"));
+    }
+
     private sealed class NoOpCodeFix : CodeFixProvider
     {
         public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
@@ -518,6 +578,57 @@ public sealed class ProbeFixChainTests
             var text = (await document.GetTextAsync(cancellationToken)).ToString();
             var updated = document.WithText(SourceText.From(text.Replace("BadName", "GoodName") + " class Use : AddedHelper { }"));
             return updated.Project.AddDocument("Helper.cs", "class AddedHelper { }", filePath: "/Helper.cs").Project.Solution;
+        }
+    }
+
+#pragma warning disable RS1036, RS2008
+    [DiagnosticAnalyzer(LanguageNames.CSharp)]
+    private sealed class ProjectLevelAnalyzer : DiagnosticAnalyzer
+    {
+        public static readonly DiagnosticDescriptor Rule = new(
+            "PROJ001",
+            "Project diagnostic",
+            "Project diagnostic",
+            "Test",
+            DiagnosticSeverity.Warning,
+            isEnabledByDefault: true,
+            customTags: WellKnownDiagnosticTags.CompilationEnd);
+
+        public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+
+        public override void Initialize(AnalysisContext context)
+        {
+            context.EnableConcurrentExecution();
+            context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+            context.RegisterCompilationAction(compilationContext =>
+                compilationContext.ReportDiagnostic(Diagnostic.Create(Rule, Location.None)));
+        }
+    }
+#pragma warning restore RS1036, RS2008
+
+    private sealed class RemoveAdditionalCodeFix : CodeFixProvider
+    {
+        public override ImmutableArray<string> FixableDiagnosticIds => [ProbeAnalyzer.Rule.Id];
+
+        public override FixAllProvider? GetFixAllProvider() => null;
+
+        public override Task RegisterCodeFixesAsync(CodeFixContext context)
+        {
+            context.RegisterCodeFix(
+                CodeAction.Create(
+                    "Remove extra",
+                    cancellationToken => RemoveExtraAsync(context.Document, cancellationToken),
+                    nameof(RemoveAdditionalCodeFix)),
+                context.Diagnostics[0]);
+            return Task.CompletedTask;
+        }
+
+        private static async Task<Solution> RemoveExtraAsync(Document document, CancellationToken cancellationToken)
+        {
+            var text = (await document.GetTextAsync(cancellationToken)).ToString();
+            var updated = document.WithText(SourceText.From(text.Replace("BadName", "GoodName")));
+            var extra = updated.Project.Documents.Single(candidate => candidate.FilePath == "/Extra.cs");
+            return updated.Project.RemoveDocument(extra.Id).Solution;
         }
     }
 

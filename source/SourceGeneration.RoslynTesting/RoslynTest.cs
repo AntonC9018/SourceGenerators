@@ -544,6 +544,13 @@ internal sealed class RoslynTest<TVerifier>
     /// <summary>Makes the changed solution current, and moves the spans along.</summary>
     private async Task MoveToAsync(Solution previous, Solution changed, CancellationToken cancellationToken)
     {
+        var previousProjectIds = previous.ProjectIds.ToHashSet();
+        var addedProject = changed.Projects.FirstOrDefault(project => !previousProjectIds.Contains(project.Id));
+        if (addedProject is not null)
+        {
+            throw new NotSupportedException($"The fix adds project '{addedProject.Name}'.");
+        }
+
         Current = await MoveToAsync(Current, previous, changed, cancellationToken);
         for (var index = 0; index < additionalProjects.Length; index++)
         {
@@ -567,14 +574,21 @@ internal sealed class RoslynTest<TVerifier>
         {
             var document = previousProject.Documents.Single(candidate => candidate.FilePath == path);
             handled.Add(document.Id);
-            var edited = changedProject.GetDocument(document.Id)
-                ?? throw new NotSupportedException($"The fix removes '{path}'.");
+            var edited = changedProject.GetDocument(document.Id);
+            if (edited is null)
+            {
+                spans.Remove(state.Name, path);
+                continue;
+            }
+
             var changes = await edited.GetTextChangesAsync(document, cancellationToken);
             spans.Move(state.Name, path, changes.ToArray());
+            var updatedPath = edited.FilePath ?? path;
+            spans.Rename(state.Name, path, updatedPath);
 
             // Plain text discards the syntax tree built by the fix, as saving the file would.
             var text = await edited.GetTextAsync(cancellationToken);
-            sources.Add((path, SourceText.From(text.ToString())));
+            sources.Add((updatedPath, SourceText.From(text.ToString())));
         }
 
         foreach (var added in changedProject.Documents.Where(document => !handled.Contains(document.Id)))
@@ -624,10 +638,15 @@ internal sealed class RoslynTest<TVerifier>
         IVerifier verifier,
         CancellationToken cancellationToken)
     {
-        var diagnostics = await GetSolutionDiagnosticsAsync(project.Solution, verifier, cancellationToken);
-        return diagnostics
-            .Where(diagnostic => project.GetDocument(diagnostic.Location.SourceTree) is not null)
+        var compilation = (await project.GetCompilationAsync(cancellationToken))!;
+        var withAnalyzers = compilation.WithAnalyzers(definition.Analyzers, project.AnalyzerOptions);
+        var reported = await withAnalyzers.GetAnalyzerDiagnosticsAsync(cancellationToken);
+        var diagnostics = reported
+            .Where(diagnostic => !diagnostic.IsSuppressed)
             .ToImmutableArray();
+        var crash = diagnostics.FirstOrDefault(diagnostic => diagnostic.Id == AnalyzerCrashId);
+        verifier.True(crash is null, $"An analyzer failed: {crash}");
+        return diagnostics;
     }
 
     private async Task<ImmutableArray<Diagnostic>> GetSolutionDiagnosticsAsync(
@@ -692,32 +711,41 @@ internal sealed class RoslynTest<TVerifier>
     {
         var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
         var compilation = (await project.GetCompilationAsync(cancellationToken))!;
-        var errors = TestProgram.GetErrors(compilation);
-        foreach (var other in project.Solution.Projects.Where(other => other.Id != project.Id))
-        {
-            errors = errors.AddRange(TestProgram.GetErrors((await other.GetCompilationAsync(cancellationToken))!));
-        }
+        var errors = await GetAllCompilerErrorsAsync(project.Solution, cancellationToken);
 
         verifier.True(errors.IsEmpty, "Expected the source to compile:" + Environment.NewLine
             + string.Join(Environment.NewLine, errors));
         return compilation;
     }
 
+    private static async Task<ImmutableArray<Diagnostic>> GetAllCompilerErrorsAsync(
+        Solution solution,
+        CancellationToken cancellationToken)
+    {
+        var errors = ImmutableArray.CreateBuilder<Diagnostic>();
+        foreach (var project in solution.Projects)
+        {
+            var compilation = (await project.GetCompilationAsync(cancellationToken))!;
+            errors.AddRange(TestProgram.GetErrors(compilation));
+        }
+
+        return errors.ToImmutable();
+    }
+
     private async Task<string> RunProgramAsync(IVerifier verifier, CancellationToken cancellationToken)
     {
-        return TestProgram.Run(await CompileAsync(verifier, cancellationToken));
+        return await TestProgram.RunAsync(await CompileAsync(verifier, cancellationToken), cancellationToken);
     }
 
     private async Task<TestOutcome> CreateOutcomeAsync(CancellationToken cancellationToken)
     {
         var project = await CreateProjectAsync(Current, additionalProjects, cancellationToken);
         var document = project.Documents.First();
-        var compilation = (await project.GetCompilationAsync(cancellationToken))!;
         return new TestOutcome(
             document,
             (await document.GetTextAsync(cancellationToken)).ToString(),
             await GetSolutionDiagnosticsAsync(project.Solution, Verify, cancellationToken),
-            TestProgram.GetErrors(compilation),
+            await GetAllCompilerErrorsAsync(project.Solution, cancellationToken),
             originalOutput);
     }
 }

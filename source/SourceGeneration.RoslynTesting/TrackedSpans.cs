@@ -50,6 +50,33 @@ internal sealed class TrackedSpans
         }
     }
 
+    public void Rename(string projectName, string oldPath, string newPath)
+    {
+        if (oldPath == newPath)
+        {
+            return;
+        }
+
+        foreach (var (marker, tracked) in spans.ToArray())
+        {
+            if (tracked?.ProjectName == projectName && tracked.Path == oldPath)
+            {
+                spans[marker] = tracked with { Path = newPath };
+            }
+        }
+    }
+
+    public void Remove(string projectName, string path)
+    {
+        foreach (var (marker, tracked) in spans.ToArray())
+        {
+            if (tracked?.ProjectName == projectName && tracked.Path == path)
+            {
+                spans[marker] = null;
+            }
+        }
+    }
+
     /// <summary>
     /// An edit before the span shifts it, one strictly inside resizes it, and one which replaces it
     /// or crosses its edge loses it.

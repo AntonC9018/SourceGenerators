@@ -6,6 +6,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -14,6 +16,8 @@ namespace SourceGeneration.Testing;
 /// <summary>Compiles and runs test source.</summary>
 internal static class TestProgram
 {
+    private static readonly TimeSpan DefaultExecutionTimeout = TimeSpan.FromSeconds(30);
+
     private static readonly ConditionalWeakTable<MetadataReference, CompiledAssembly> CompiledReferences = new();
 
     private static readonly ImmutableHashSet<string> NullabilityWarnings = CSharpCommandLineParser.Default
@@ -53,10 +57,30 @@ internal static class TestProgram
     }
 
     /// <summary>Invokes <c>public static string C.Run()</c>.</summary>
-    public static string Run(Compilation compilation)
+    public static async Task<string> RunAsync(
+        Compilation compilation,
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
-        using var assembly = new MemoryStream(Emit(compilation).ToArray());
-        var context = new RunLoadContext(compilation.References);
+        var image = Emit(compilation).ToArray();
+        var references = compilation.References.ToArray();
+        var deadline = timeout ?? DefaultExecutionTimeout;
+        var runTask = Task.Run(() => Invoke(image, references), cancellationToken);
+        try
+        {
+            return await runTask.WaitAsync(deadline, cancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException(
+                $"Test program 'C.Run()' did not finish within {deadline.TotalSeconds:0.#} seconds.");
+        }
+    }
+
+    private static string Invoke(byte[] image, MetadataReference[] references)
+    {
+        using var assembly = new MemoryStream(image);
+        var context = new RunLoadContext(references);
         try
         {
             var run = context.LoadFromStream(assembly)
