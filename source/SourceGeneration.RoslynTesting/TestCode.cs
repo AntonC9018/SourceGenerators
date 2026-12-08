@@ -34,6 +34,28 @@ public sealed class TestCode
         return handler.Build();
     }
 
+    /// <summary>Indents every non-empty line by <paramref name="spaces"/> spaces.</summary>
+    public TestCode Indent(int spaces)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(spaces);
+        if (spaces == 0 || Source.Length == 0)
+        {
+            return this;
+        }
+
+        var prefix = new string(' ', spaces);
+        var lines = Source.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].Length > 0 && lines[i] != "\r")
+            {
+                lines[i] = prefix + lines[i];
+            }
+        }
+
+        return new TestCode(string.Join("\n", lines), expectedDiagnostics);
+    }
+
     /// <inheritdoc />
     public override string ToString()
     {
@@ -55,6 +77,14 @@ public sealed class TestCode
         public void AppendLiteral(string value)
         {
             builder.AppendLiteral(value);
+        }
+
+        public void AppendFormatted(TestCode code)
+        {
+            ArgumentNullException.ThrowIfNull(code);
+
+            builder.AppendLiteral(code.Source);
+            expectedDiagnostics.AddRange(code.ExpectedDiagnostics);
         }
 
         public void AppendFormatted(DiagnosticInterpolation marker)

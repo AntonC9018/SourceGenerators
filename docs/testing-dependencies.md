@@ -9,8 +9,8 @@ need `NoWarn`, `WarningsNotAsErrors`, `NuGetAuditSuppress`, or disabled auditing
 
 The tested combination keeps the existing compiler and testing APIs:
 
-- `Anton.SourceGeneration.Sdk` 1.1.2, with `Anton.SourceGeneration.RoslynTesting`
-  1.1.0 for analyzer and code-fix tests.
+- `Anton.SourceGeneration.Sdk` 1.1.3, with `Anton.SourceGeneration.RoslynTesting`
+  1.2.0 for analyzer and code-fix tests.
 - `Microsoft.CodeAnalysis.CSharp` and `.CSharp.Workspaces` 4.10.0.
 - Roslyn Testing packages (`Microsoft.CodeAnalysis.CSharp.Analyzer.Testing`,
   `.CodeFix.Testing`, and `.SourceGenerators.Testing`) 1.1.4.
@@ -41,11 +41,11 @@ do not gain this test-only dependency.
 After publication, change versioned project SDK declarations to:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.2" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.3" />
 ```
 
 For direct helper consumers, upgrade the package reference to
-`Anton.SourceGeneration.RoslynTesting` 1.1.0. Analyzer/code-fix test consumers
+`Anton.SourceGeneration.RoslynTesting` 1.2.0. Analyzer/code-fix test consumers
 temporarily staying on SDK 1.1.0 can set `AntonRoslynTestingVersion` to `1.0.1`
 in their project or `Directory.Build.props`, or pass
 `-p:AntonRoslynTestingVersion=1.0.1` while validating a local feed. This selects
