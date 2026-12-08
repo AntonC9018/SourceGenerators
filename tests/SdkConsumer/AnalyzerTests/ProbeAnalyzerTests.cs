@@ -145,4 +145,21 @@ public sealed class ProbeAnalyzerTests
             .WithSource(source)
             .RunAsync();
     }
+
+    [Fact]
+    public async Task EnsuresIsGlobalWhenMergingBuildPropertiesIntoGlobalConfig()
+    {
+        var outcome = await AnalyzerTestBuilder
+            .For<ProbeAnalyzer, DefaultVerifier>()
+            .WithGlobalConfig("build_property.Existing = keep\n")
+            .WithBuildProperty("Added", "yes")
+            .WithSource("class GoodName { }")
+            .RunAsync();
+
+        var globalOptions = outcome.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GlobalOptions;
+        Assert.True(globalOptions.TryGetValue("build_property.Existing", out var existing));
+        Assert.Equal("keep", existing);
+        Assert.True(globalOptions.TryGetValue("build_property.Added", out var added));
+        Assert.Equal("yes", added);
+    }
 }

@@ -215,9 +215,9 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     private static void ValidateKey(string value, string paramName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value, paramName);
-        if (value.Contains('\r') || value.Contains('\n'))
+        if (value.AsSpan().IndexOfAny("\r\n=#;[]") >= 0)
         {
-            throw new ArgumentException("Configuration key cannot contain line breaks.", paramName);
+            throw new ArgumentException("Configuration key contains invalid characters.", paramName);
         }
     }
 

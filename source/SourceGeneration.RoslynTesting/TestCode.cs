@@ -137,6 +137,21 @@ public sealed class TestCode
             builder.AppendLiteral(rewritten);
         }
 
+        public void AppendFormatted(TestCode code, int alignment)
+        {
+            throw new FormatException("TestCode values do not support alignment.");
+        }
+
+        public void AppendFormatted(TestCode code, string? format)
+        {
+            throw new FormatException("TestCode values do not support format strings.");
+        }
+
+        public void AppendFormatted(TestCode code, int alignment, string? format)
+        {
+            throw new FormatException("TestCode values do not support alignment or format strings.");
+        }
+
         public void AppendFormatted(DiagnosticInterpolation marker)
         {
             if (marker.Expectation is null)

@@ -103,19 +103,43 @@ internal sealed record TestDefinition(
             {
                 var content = existing.ToString();
                 var insertAt = FindFirstSectionOffset(content);
+                var headerEnd = insertAt < 0 ? content.Length : insertAt;
+                var needsIsGlobal = !HasIsGlobalDeclaration(content.AsSpan(0, headerEnd));
+                var block = needsIsGlobal ? "is_global = true\n" + properties : properties.ToString();
                 if (insertAt < 0)
                 {
-                    AppendRaw(GlobalConfigPath, properties.ToString());
+                    AppendRaw(GlobalConfigPath, block);
                 }
                 else
                 {
                     var prefix = insertAt > 0 && content[insertAt - 1] != '\n' ? "\n" : "";
-                    existing.Insert(insertAt, prefix + properties);
+                    existing.Insert(insertAt, prefix + block);
                 }
             }
         }
 
         return order.Select(path => (path, merged[path].ToString()));
+    }
+
+    private static bool HasIsGlobalDeclaration(ReadOnlySpan<char> header)
+    {
+        var index = 0;
+        while (index < header.Length)
+        {
+            var lineStart = index;
+            var relativeEnd = header.Slice(index).IndexOf('\n');
+            var lineEnd = relativeEnd < 0 ? header.Length : index + relativeEnd;
+            var line = header.Slice(lineStart, lineEnd - lineStart).Trim();
+            var equals = line.IndexOf('=');
+            if (equals > 0 && line.Slice(0, equals).Trim().Equals("is_global", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            index = lineEnd + 1;
+        }
+
+        return false;
     }
 
     private static int FindFirstSectionOffset(string content)
