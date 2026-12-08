@@ -25,7 +25,7 @@ Licensed under MIT.
 Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.2" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.3" />
 ```
 
 The project file name selects its role. For a product named `MyRules`:

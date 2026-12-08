@@ -66,6 +66,19 @@ await test
 `RoslynTestProject` describes the tested project: language version, nullable context,
 references and compilation options. Pass it to `InProject`.
 
+## Configuration options
+
+Configure `.editorconfig` and `.globalconfig` directly on the builder without hand-writing headers
+or repeating rule IDs:
+
+- `WithSeverity(ReportDiagnostic)` sets the severity of every rule on the primary analyzer;
+  `WithSeverity(DiagnosticDescriptor, ReportDiagnostic)` and `WithSeverity(string, ReportDiagnostic)`
+  target a specific rule or diagnostic ID.
+- `WithOption(key, value)` sets an `[*.cs]` `.editorconfig` option, and
+  `WithOption(DiagnosticDescriptor, name, value)` emits `dotnet_code_quality.<id>.<name>`.
+- `WithBuildProperty(name, value)` emits `build_property.<name>` in `.globalconfig`.
+- Chained calls merge cleanly with `WithEditorConfig` and `WithGlobalConfig`.
+
 ## Interpolated diagnostics
 
 `TestCode.Create` with `InterpolateDiagnostic` declares a diagnostic inside the source.

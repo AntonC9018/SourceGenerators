@@ -49,9 +49,9 @@ internal sealed class RoslynTest<TVerifier>
             AddSource(additional);
         }
 
-        foreach (var config in definition.ConfigFiles)
+        foreach (var (path, content) in definition.BuildConfigFiles())
         {
-            TestState.AnalyzerConfigFiles.Add((config.Path!, config.Code.Source));
+            TestState.AnalyzerConfigFiles.Add((path, content));
         }
 
         if (definition.Project is { } project)
