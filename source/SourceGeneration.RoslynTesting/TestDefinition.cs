@@ -89,22 +89,57 @@ internal sealed record TestDefinition(
 
         if (!GlobalConfigOptions.IsEmpty)
         {
-            var hasExisting = merged.ContainsKey(GlobalConfigPath);
-            var section = new StringBuilder();
-            if (!hasExisting)
-            {
-                section.Append("is_global = true\n");
-            }
-
+            var properties = new StringBuilder();
             foreach (var option in GlobalConfigOptions)
             {
-                section.Append(option.Key).Append(" = ").Append(option.Value).Append('\n');
+                properties.Append(option.Key).Append(" = ").Append(option.Value).Append('\n');
             }
 
-            AppendRaw(GlobalConfigPath, section.ToString());
+            if (!merged.TryGetValue(GlobalConfigPath, out var existing))
+            {
+                AppendRaw(GlobalConfigPath, "is_global = true\n" + properties);
+            }
+            else
+            {
+                var content = existing.ToString();
+                var insertAt = FindFirstSectionOffset(content);
+                if (insertAt < 0)
+                {
+                    AppendRaw(GlobalConfigPath, properties.ToString());
+                }
+                else
+                {
+                    var prefix = insertAt > 0 && content[insertAt - 1] != '\n' ? "\n" : "";
+                    existing.Insert(insertAt, prefix + properties);
+                }
+            }
         }
 
         return order.Select(path => (path, merged[path].ToString()));
+    }
+
+    private static int FindFirstSectionOffset(string content)
+    {
+        var index = 0;
+        while (index < content.Length)
+        {
+            var lineStart = index;
+            var lineEnd = content.IndexOf('\n', index);
+            if (lineEnd < 0)
+            {
+                lineEnd = content.Length;
+            }
+
+            var line = content.AsSpan(lineStart, lineEnd - lineStart).Trim();
+            if (line.Length > 0 && line[0] == '[')
+            {
+                return lineStart;
+            }
+
+            index = lineEnd + 1;
+        }
+
+        return -1;
     }
 }
 

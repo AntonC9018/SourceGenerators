@@ -73,5 +73,7 @@ jobs:
       id: nuget-login
       with:
         user: ${{ secrets.NUGET_USER }}
-    - name: Publish packages to NuGet.org
+    - name: Publish RoslynTesting helper before SDK
+      run: dotnet nuget push "artifacts/Anton.SourceGeneration.RoslynTesting.*.nupkg" --source "https://api.nuget.org/v3/index.json" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --skip-duplicate
+    - name: Publish remaining packages to NuGet.org
       run: dotnet nuget push "artifacts/*.nupkg" --source "https://api.nuget.org/v3/index.json" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --skip-duplicate

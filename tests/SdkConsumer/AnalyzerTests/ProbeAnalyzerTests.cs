@@ -99,7 +99,7 @@ public sealed class ProbeAnalyzerTests
             .WithSeverity(ProbeAnalyzer.Rule, ReportDiagnostic.Error)
             .WithOption("indent_size", "2")
             .WithOption(ProbeAnalyzer.Rule, "mode", "strict")
-            .WithGlobalConfig("is_global = true\nbuild_property.Existing = keep\n")
+            .WithGlobalConfig("is_global = true\nbuild_property.Existing = keep\n[/0/Test0.cs]\nfile_only = kept\n")
             .WithBuildProperty("CustomFlag", "enabled")
             .WithSource($"class {name} {{ }}")
             .ExpectDiagnostic(ProbeAnalyzer.Rule, name, DiagnosticSeverity.Error)
@@ -113,6 +113,8 @@ public sealed class ProbeAnalyzerTests
         Assert.Equal("2", indentSize);
         Assert.True(treeOptions.TryGetValue($"dotnet_code_quality.{ProbeAnalyzer.Rule.Id}.mode", out var mode));
         Assert.Equal("strict", mode);
+        Assert.True(treeOptions.TryGetValue("file_only", out var fileOnly));
+        Assert.Equal("kept", fileOnly);
         Assert.True(provider.GlobalOptions.TryGetValue("build_property.Existing", out var existing));
         Assert.Equal("keep", existing);
         Assert.True(provider.GlobalOptions.TryGetValue("build_property.CustomFlag", out var flag));
@@ -128,7 +130,11 @@ public sealed class ProbeAnalyzerTests
             }
             """);
         var source = TestCode.Create($$"""
-            namespace Outer
+            namespace A
+            {
+            {{inner.Indent(4)}}
+            }
+            namespace B
             {
             {{inner.Indent(4)}}
             }
