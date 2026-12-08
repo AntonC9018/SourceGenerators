@@ -62,7 +62,14 @@ internal sealed record TestDefinition(
 
         foreach (var config in ConfigFiles)
         {
-            AppendRaw(config.Path!, config.Code.Source);
+            if (config.Path == GlobalConfigPath && merged.ContainsKey(GlobalConfigPath))
+            {
+                MergeGlobalConfig(merged[GlobalConfigPath], config.Code.Source);
+            }
+            else
+            {
+                AppendRaw(config.Path!, config.Code.Source);
+            }
         }
 
         if (!EditorConfigOptions.IsEmpty)
@@ -121,6 +128,68 @@ internal sealed record TestDefinition(
         return order.Select(path => (path, merged[path].ToString()));
     }
 
+    private static void MergeGlobalConfig(StringBuilder existing, string incoming)
+    {
+        var incomingSection = FindFirstSectionOffset(incoming);
+        var incomingHeader = incomingSection < 0 ? incoming : incoming[..incomingSection];
+        var incomingTail = incomingSection < 0 ? "" : incoming[incomingSection..];
+
+        if (!string.IsNullOrWhiteSpace(incomingHeader))
+        {
+            var current = existing.ToString();
+            var existingSection = FindFirstSectionOffset(current);
+            var existingHeaderEnd = existingSection < 0 ? current.Length : existingSection;
+            var alreadyGlobal = HasIsGlobalDeclaration(current.AsSpan(0, existingHeaderEnd));
+
+            var filteredHeader = new StringBuilder();
+            foreach (var rawLine in incomingHeader.Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (alreadyGlobal && IsIsGlobalLine(line.AsSpan()))
+                {
+                    continue;
+                }
+
+                filteredHeader.Append(line).Append('\n');
+            }
+
+            if (filteredHeader.Length > 0)
+            {
+                if (existingSection < 0)
+                {
+                    if (existing.Length > 0 && existing[^1] != '\n')
+                    {
+                        existing.Append('\n');
+                    }
+
+                    existing.Append(filteredHeader);
+                }
+                else
+                {
+                    var prefix = existingSection > 0 && current[existingSection - 1] != '\n' ? "\n" : "";
+                    existing.Insert(existingSection, prefix + filteredHeader);
+                }
+            }
+        }
+
+        if (incomingTail.Length > 0)
+        {
+            if (existing.Length > 0 && existing[^1] != '\n')
+            {
+                existing.Append('\n');
+            }
+
+            existing.Append(incomingTail);
+        }
+    }
+
+    private static bool IsIsGlobalLine(ReadOnlySpan<char> line)
+    {
+        var trimmed = line.Trim();
+        var equals = trimmed.IndexOf('=');
+        return equals > 0 && trimmed.Slice(0, equals).Trim().Equals("is_global", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool HasIsGlobalDeclaration(ReadOnlySpan<char> header)
     {
         var index = 0;
@@ -129,9 +198,7 @@ internal sealed record TestDefinition(
             var lineStart = index;
             var relativeEnd = header.Slice(index).IndexOf('\n');
             var lineEnd = relativeEnd < 0 ? header.Length : index + relativeEnd;
-            var line = header.Slice(lineStart, lineEnd - lineStart).Trim();
-            var equals = line.IndexOf('=');
-            if (equals > 0 && line.Slice(0, equals).Trim().Equals("is_global", StringComparison.OrdinalIgnoreCase))
+            if (IsIsGlobalLine(header.Slice(lineStart, lineEnd - lineStart)))
             {
                 return true;
             }

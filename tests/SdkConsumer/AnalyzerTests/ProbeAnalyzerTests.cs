@@ -124,8 +124,9 @@ public sealed class ProbeAnalyzerTests
     [Fact]
     public async Task ComposesNestedTestCodeWithoutLosingDiagnostics()
     {
+        var expected = new DiagnosticExpectation(ProbeAnalyzer.Rule.Id, DiagnosticSeverity.Warning);
         var inner = TestCode.Create($$"""
-            class {{InterpolateDiagnostic("BadName", ProbeAnalyzer.Rule)}}
+            class {{InterpolateDiagnostic("BadName", expected)}}
             {
             }
             """);
@@ -151,15 +152,22 @@ public sealed class ProbeAnalyzerTests
     {
         var outcome = await AnalyzerTestBuilder
             .For<ProbeAnalyzer, DefaultVerifier>()
-            .WithGlobalConfig("build_property.Existing = keep\n")
+            .WithGlobalConfig("build_property.Existing = keep\n[/0/Test0.cs]\nfile_only = kept\n")
+            .WithGlobalConfig("is_global = true\nbuild_property.FromSecond = second\n")
             .WithBuildProperty("Added", "yes")
             .WithSource("class GoodName { }")
             .RunAsync();
 
-        var globalOptions = outcome.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider.GlobalOptions;
+        var provider = outcome.Document.Project.AnalyzerOptions.AnalyzerConfigOptionsProvider;
+        var globalOptions = provider.GlobalOptions;
         Assert.True(globalOptions.TryGetValue("build_property.Existing", out var existing));
         Assert.Equal("keep", existing);
+        Assert.True(globalOptions.TryGetValue("build_property.FromSecond", out var fromSecond));
+        Assert.Equal("second", fromSecond);
         Assert.True(globalOptions.TryGetValue("build_property.Added", out var added));
         Assert.Equal("yes", added);
+        var treeOptions = provider.GetOptions((await outcome.Document.GetSyntaxTreeAsync())!);
+        Assert.True(treeOptions.TryGetValue("file_only", out var fileOnly));
+        Assert.Equal("kept", fileOnly);
     }
 }
