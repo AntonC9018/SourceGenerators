@@ -29,7 +29,7 @@ internal static class BuildLog
                         result.GetProperty("ruleId").GetString()!,
                         severity,
                         ReadLocation(result, projectDirectory),
-                        result.GetProperty("message").GetProperty("text").GetString()!));
+                        ReadMessage(result)));
                 }
             }
         }
@@ -53,6 +53,14 @@ internal static class BuildLog
             "note" => null,
             _ => throw new InvalidDataException($"The compiler logged the unknown level '{level}'."),
         };
+    }
+
+    /// <summary>The compiler leaves out an empty message.</summary>
+    private static string ReadMessage(JsonElement result)
+    {
+        return result.TryGetProperty("message", out var message)
+            ? message.GetProperty("text").GetString()!
+            : "";
     }
 
     private static FileSpan? ReadLocation(JsonElement result, string projectDirectory)

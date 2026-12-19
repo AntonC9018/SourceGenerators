@@ -24,10 +24,10 @@ internal sealed record AnalyzerPackageTest(
     private async Task VerifyAsync(PackageConsumer consumer)
     {
         var run = new AnalyzerPackageTestRun(
+            Definition,
             consumer,
             new ConsumerFiles(Definition, consumer),
-            isProgram: Points.Any(point => point.Output is not null || point.HasSameOutput),
-            Points[0]);
+            Points);
         await run.VerifyOriginalAsync();
         foreach (var point in Points.Skip(1))
         {

@@ -11,10 +11,10 @@ namespace SourceGeneration.Testing;
 
 /// <summary>Builds, fixes and runs the consumer, and compares it with the expectations.</summary>
 internal sealed class AnalyzerPackageTestRun(
+    PackageTestDefinition definition,
     PackageConsumer consumer,
     ConsumerFiles files,
-    bool isProgram,
-    PackageTestPoint original)
+    ImmutableArray<PackageTestPoint> points)
 {
     private const string WarningsAsErrors = "-warnaserror";
 
@@ -24,11 +24,12 @@ internal sealed class AnalyzerPackageTestRun(
     /// </summary>
     private const int MaxFixPasses = 10;
 
+    private readonly PackageTestPoint original = points[0];
     private string originalOutput = "";
 
     public async Task VerifyOriginalAsync()
     {
-        files.Write(original.Sources, isProgram);
+        files.Write(original.Sources, isProgram: points.Any(point => point.ChecksOutput));
         if (original.HasConfigurableSeverity)
         {
             await VerifyConfigurableSeverityAsync();
@@ -36,7 +37,7 @@ internal sealed class AnalyzerPackageTestRun(
 
         // Last, because a failed build deletes the program that has to run.
         await VerifyBuildAsync(original);
-        if (isProgram)
+        if (original.ChecksOutput || points.Any(point => point.HasSameOutput))
         {
             originalOutput = await RunProgramAsync();
             VerifyOutput(original, originalOutput);
@@ -52,7 +53,7 @@ internal sealed class AnalyzerPackageTestRun(
         VerifySources(point, before, files.Read());
 
         await VerifyBuildAsync(point);
-        if (point.Output is not null || point.HasSameOutput)
+        if (point.ChecksOutput)
         {
             VerifyOutput(point, await RunProgramAsync());
         }
@@ -68,7 +69,9 @@ internal sealed class AnalyzerPackageTestRun(
                 "Declare the diagnostics whose severity is configurable.");
         }
 
-        files.WriteEditorConfig(options => options.WithSeverity(rules, ReportDiagnostic.Suppress));
+        // An analyzer can report the same code with another rule when the first one is off.
+        var enabledRules = rules.Union(definition.OnlyRules ?? []);
+        files.WriteEditorConfig(options => options.WithSeverity(enabledRules, ReportDiagnostic.Suppress));
         await VerifyDiagnosticsAsync([], "with the rules turned off", WarningsAsErrors);
 
         files.WriteEditorConfig(options => options.WithSeverity(rules, ReportDiagnostic.Error));
@@ -194,15 +197,23 @@ internal sealed class AnalyzerPackageTestRun(
 
     private async Task FormatAsync(PackageFix fix)
     {
-        await consumer.RunDotNetAsync(
-            [
-                "format",
-                "analyzers",
-                files.ProjectPath,
-                "--no-restore",
-                "--diagnostics",
-                .. fix.Rules,
-            ]);
+        // Given several rules at once, dotnet format applies them in a random order. By default it
+        // also skips rules below a warning.
+        foreach (var rule in fix.Rules)
+        {
+            await consumer.RunDotNetAsync(
+                [
+                    "format",
+                    "analyzers",
+                    files.ProjectPath,
+                    "--no-restore",
+                    "--severity",
+                    "info",
+                    "--diagnostics",
+                    rule,
+                ]);
+        }
+
         if (fix.FormatsWhitespace)
         {
             await consumer.RunDotNetAsync(["format", "whitespace", files.ProjectPath, "--no-restore"]);

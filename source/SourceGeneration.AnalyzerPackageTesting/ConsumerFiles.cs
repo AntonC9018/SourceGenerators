@@ -77,7 +77,7 @@ internal sealed class ConsumerFiles
         var content = new StringBuilder("root = true\n");
         if (definition.EditorConfigEntry is { } entry)
         {
-            content.Append(Encoding.UTF8.GetString(package.ReadEntry(entry))).Append('\n');
+            content.Append(ReadText(entry)).Append('\n');
         }
 
         var options = EditorConfigOptions.Empty;
@@ -126,18 +126,31 @@ internal sealed class ConsumerFiles
     }
 
     /// <summary>
-    /// Finds the rules that the global configuration of the package sets one by one. The default
+    /// Finds the rules that the configuration files of the package set one by one. The default
     /// severity in an <c>.editorconfig</c> does not change those.
     /// </summary>
     private IEnumerable<string> ReadConfiguredRules()
     {
         var configs = package.Entries
             .Where(entry => Path.GetExtension(entry) == ".globalconfig")
-            .Select(entry => AnalyzerConfig.Parse(
-                Encoding.UTF8.GetString(package.ReadEntry(entry)),
-                "/" + entry))
-            .ToArray();
-        return AnalyzerConfigSet.Create(configs).GlobalConfigOptions.TreeOptions.Keys.Order();
+            .Select(entry => AnalyzerConfig.Parse(ReadText(entry), "/" + entry))
+            .ToList();
+        if (definition.EditorConfigEntry is { } editorConfig)
+        {
+            configs.Add(AnalyzerConfig.Parse(ReadText(editorConfig), "/.editorconfig"));
+        }
+
+        var set = AnalyzerConfigSet.Create(configs);
+        return Read().Keys
+            .SelectMany(path => set.GetOptionsForSourcePath("/" + path).TreeOptions.Keys)
+            .Concat(set.GlobalConfigOptions.TreeOptions.Keys)
+            .Distinct()
+            .Order();
+    }
+
+    private string ReadText(string packageEntry)
+    {
+        return Encoding.UTF8.GetString(package.ReadEntry(packageEntry));
     }
 
     private void WriteProject(

@@ -73,6 +73,16 @@ public sealed class AnalyzerPackageTestBuilderTests
             .RunAsync();
 
     [Fact]
+    public Task TurnsOffRulesThatCopiedEditorConfigSets() =>
+        Create()
+            .WithSource("class NameManual; class NameBad;")
+            .WithBuildProperty("ProbeSuffix", "Manual")
+            .WithEditorConfigFromPackage("config/Probe.editorconfig")
+            .WithOnlyRules(ProbeAnalyzer.ManualRule)
+            .ExpectDiagnostic(ProbeAnalyzer.ManualRule)
+            .RunAsync();
+
+    [Fact]
     public Task ReferencesAdditionalProject() =>
         Create()
             .WithSource("System.Console.WriteLine(Library.Name);")
@@ -99,6 +109,36 @@ public sealed class AnalyzerPackageTestBuilderTests
             .ExpectOutput("2")
             .ExpectSameOutput()
             .RunAsync();
+    }
+
+    [Fact]
+    public Task RunsOnlyFixedProgramWhenOriginalDoesNotCompile() =>
+        Create()
+            .WithSource("System.Console.WriteLine(2); class NameBad;")
+            .WithSeverity(ProbeAnalyzer.FixableRule, ReportDiagnostic.Error)
+            .ExpectDiagnostic(ProbeAnalyzer.FixableRule, DiagnosticSeverity.Error)
+            .Fix(ProbeAnalyzer.FixableRule)
+            .ExpectSource("System.Console.WriteLine(2); class Name;")
+            .ExpectOutput("2")
+            .RunAsync();
+
+    [Fact]
+    public Task FixesRulesBelowWarning() =>
+        Create()
+            .WithSource("./Nested/Other.cs", "class NameBad;")
+            .WithSeverity(ProbeAnalyzer.FixableRule, ReportDiagnostic.Info)
+            .ExpectNoDiagnostics()
+            .Fix(ProbeAnalyzer.FixableRule)
+            .ExpectSource("Nested/Other.cs", "class Name;")
+            .RunAsync();
+
+    [Theory]
+    [InlineData("../Other.cs")]
+    [InlineData("\\Other.cs")]
+    [InlineData(".")]
+    public void RejectsPathOutsideProject(string path)
+    {
+        Assert.Throws<ArgumentException>(() => Create().WithSource(path, "class C;"));
     }
 
     [Fact]

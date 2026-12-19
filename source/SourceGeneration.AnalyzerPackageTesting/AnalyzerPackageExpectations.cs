@@ -69,7 +69,7 @@ public abstract class AnalyzerPackageExpectations<TSelf>
 
     public TSelf ExpectNoDiagnostics()
     {
-        return Expect(point => point.WithDiagnostics([]));
+        return Expect(point => point with { Diagnostics = [] });
     }
 
     /// <summary>

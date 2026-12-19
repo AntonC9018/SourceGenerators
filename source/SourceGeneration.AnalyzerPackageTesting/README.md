@@ -35,7 +35,8 @@ await AnalyzerPackageTestBuilder
 
 ## Fixes
 
-- `Fix` runs `dotnet format analyzers` until it changes nothing.
+- `Fix` runs `dotnet format analyzers` for one rule after another, in the given order, until it
+  changes nothing.
 - Declare every file that changes with `ExpectSource`. It compares the whole text.
 - Spans in the expected source locate the diagnostics that are left.
 - `WithWhitespaceFormatting` also runs `dotnet format whitespace`.

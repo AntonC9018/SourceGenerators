@@ -42,12 +42,15 @@ internal sealed record ConsumerFile
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(code);
-        if (Path.IsPathRooted(path) || path.Split('/', '\\').Contains(".."))
+
+        var normalized = path.Replace('\\', '/');
+        var segments = normalized.Split('/').Where(segment => segment is not ("" or ".")).ToArray();
+        if (Path.IsPathRooted(normalized) || segments.Length == 0 || segments.Contains(".."))
         {
             throw new ArgumentException($"'{path}' must be inside the consumer project.", nameof(path));
         }
 
-        FilePath = path.Replace('\\', '/');
+        FilePath = string.Join('/', segments);
         Code = code.Parse();
     }
 
@@ -76,6 +79,8 @@ internal sealed record PackageTestPoint
     public string? Output { get; init; }
 
     public bool HasSameOutput { get; init; }
+
+    public bool ChecksOutput => Output is not null || HasSameOutput;
 
     public PackageTestPoint WithSource(ConsumerFile file)
     {
