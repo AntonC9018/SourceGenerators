@@ -64,6 +64,21 @@ internal sealed record ConsumerFixture
 
     internal ConsumerFixtureKind Kind { get; }
 
+    public static ConsumerFixture Empty(
+        string name,
+        Func<PackageConsumer, Task> verify)
+    {
+        return new ConsumerFixture(
+            ConsumerFixtureKind.Empty,
+            name,
+            mainProjectPath: null,
+            run: null,
+            codeFix: null)
+        {
+            Verify = verify,
+        };
+    }
+
     public static ConsumerFixture SingleFile(
         string path,
         RunOptions? run = null)
@@ -117,4 +132,5 @@ internal enum ConsumerFixtureKind
 {
     SingleFile,
     ProjectDirectory,
+    Empty,
 }

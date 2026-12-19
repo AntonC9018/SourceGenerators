@@ -40,13 +40,7 @@ command:
 ```csharp
 consumer => consumer
     .BlockCommands("npm", "npx")
-    .Verify(async prepared =>
-    {
-        var build = await prepared.RunDotNetAsync(["build"], expectedExitCode: 1);
-        Assert.Contains(
-            new SourceDiagnostic("Consumer.cs", Line: 4, Column: 9, IsError: true, "RULE001"),
-            build.ParseDiagnostics());
-    })
+    .Verify(prepared => prepared.RunDotNetAsync(["run", "--", "argument"]))
 ```
 
 - `RunDotNetAsync` throws if the exit code is not the expected one. It can also set or remove
@@ -55,6 +49,11 @@ consumer => consumer
   exits with code 99. On Windows every directory that contains it is left out of `PATH`.
 - `Packages` has the metadata and files of each tested package. `NuGetPackageFile.ReadAsync` reads
   the same from any `.nupkg`.
+
+`AddEmptyConsumer` is for a consumer without a fixture: its steps write the project themselves.
+
+To check what an analyzer reports and fixes, use
+[AnalyzerPackageTesting](https://github.com/AntonC9018/SourceGenerators/blob/master/source/SourceGeneration.AnalyzerPackageTesting/README.md).
 
 ## Other packages
 

@@ -41,6 +41,9 @@ internal sealed class ConsumerFixtureSetupHelper
                 destinationDirectory,
                 packageVersions,
                 cancellationToken),
+            ConsumerFixtureKind.Empty => Task.FromResult(new PreparedConsumer(
+                ConsumerFixtureKind.Empty,
+                destinationDirectory)),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(fixture),
                 fixture.Kind,

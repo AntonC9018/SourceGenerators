@@ -7,7 +7,7 @@ namespace SourceGeneration.Testing.LocalNuGet;
 
 public sealed class DotNetCommandFailedException : Exception
 {
-    internal DotNetCommandFailedException(
+    public DotNetCommandFailedException(
         string message,
         DotNetCommandResult result)
         : base(CreateMessage(message, result))

@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 namespace SourceGeneration.Testing.LocalNuGet;
 
 /// <summary>
-/// A consumer copied to a temporary directory, with the versions of the tested packages filled in.
+/// A consumer in a temporary directory, which restores the tested packages from a local feed.
 /// </summary>
 public sealed class PackageConsumer
 {
@@ -16,21 +16,16 @@ public sealed class PackageConsumer
     internal PackageConsumer(
         DotNetCli dotNet,
         string directory,
-        string targetPath,
         IReadOnlyDictionary<string, NuGetPackageFile> packages,
         CancellationToken cancellationToken)
     {
         _dotNet = dotNet;
         _cancellationToken = cancellationToken;
         Directory = directory;
-        TargetPath = targetPath;
         Packages = packages;
     }
 
     public string Directory { get; }
-
-    /// <summary>The main project, or the file of a single-file consumer.</summary>
-    public string TargetPath { get; }
 
     /// <summary>The tested packages by id.</summary>
     public IReadOnlyDictionary<string, NuGetPackageFile> Packages { get; }
@@ -42,12 +37,13 @@ public sealed class PackageConsumer
 
     /// <summary>
     /// Runs dotnet in <see cref="Directory"/>, isolated from the packages of this machine. The extra
-    /// variables in <paramref name="environment"/> remove a variable if their value is null.
+    /// variables in <paramref name="environment"/> remove a variable if their value is null. Any exit
+    /// code is accepted if <paramref name="expectedExitCode"/> is null.
     /// </summary>
     /// <exception cref="DotNetCommandFailedException">The exit code is another one.</exception>
     public async Task<DotNetCommandResult> RunDotNetAsync(
         IReadOnlyList<string> arguments,
-        int expectedExitCode = 0,
+        int? expectedExitCode = 0,
         IReadOnlyDictionary<string, string?>? environment = null)
     {
         var dotNet = environment is null
@@ -56,7 +52,7 @@ public sealed class PackageConsumer
         var result = await dotNet.ExecuteAsync(
             dotNet.ForArguments(arguments, Directory),
             _cancellationToken);
-        if (result.ExitCode != expectedExitCode)
+        if (expectedExitCode is not null && result.ExitCode != expectedExitCode)
         {
             throw new DotNetCommandFailedException(
                 $"Expected exit code {expectedExitCode}, but got {result.ExitCode}.",

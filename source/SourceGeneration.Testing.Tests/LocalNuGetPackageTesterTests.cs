@@ -110,27 +110,48 @@ public sealed class LocalNuGetPackageTesterTests
     }
 
     [Fact]
-    public async Task ReportsDiagnosticsOfFailedBuild()
+    public async Task ChecksExitCodeUnlessAnyIsAccepted()
     {
         using var repository = TestRepository.Create();
         await repository.PackAsync();
-        repository.WriteConsumer(ConsumerPath, "#warning first\nMissing();\n");
+        repository.WriteConsumer(ConsumerPath, "Missing();");
 
         await AssertConsumerAsync(
             repository,
             consumer => consumer.Verify(async prepared =>
             {
-                var build = await prepared.RunDotNetAsync(["build"], expectedExitCode: 1);
-                Assert.Equal(
-                    [
-                        new SourceDiagnostic("Program.cs", 1, 10, IsError: false, "CS1030"),
-                        new SourceDiagnostic("Program.cs", 2, 1, IsError: true, "CS0103"),
-                    ],
-                    build.ParseDiagnostics().OrderBy(static diagnostic => diagnostic.Line));
-
+                await prepared.RunDotNetAsync(["build"], expectedExitCode: 1);
+                var build = await prepared.RunDotNetAsync(["build"], expectedExitCode: null);
+                Assert.Equal(1, build.ExitCode);
                 await Assert.ThrowsAsync<DotNetCommandFailedException>(
                     () => prepared.RunDotNetAsync(["build"]));
             }));
+    }
+
+    [Fact]
+    public async Task PreparesEmptyConsumer()
+    {
+        using var repository = TestRepository.Create();
+        await repository.PackAsync();
+
+        IEnumerable<string?> files = [];
+        var test = new PackageConsumptionTestBuilder(nameof(PreparesEmptyConsumer))
+            .AddPackage(TestRepository.ProjectPath)
+            .AddEmptyConsumer(
+                "Empty",
+                prepared =>
+                {
+                    files = Directory
+                        .EnumerateFiles(prepared.Directory)
+                        .Select(Path.GetFileName)
+                        .ToArray();
+                    return Task.CompletedTask;
+                })
+            .Build();
+        var tester = await CreateTesterAsync(repository);
+        await tester.AssertAsync(test);
+
+        Assert.Equal(["NuGet.Config"], files);
     }
 
     [Fact]

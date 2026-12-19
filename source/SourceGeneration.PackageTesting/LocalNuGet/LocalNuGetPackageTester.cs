@@ -165,7 +165,6 @@ public sealed class LocalNuGetPackageTester
             await verify(new PackageConsumer(
                 dotNet,
                 consumerDirectory,
-                consumer.TargetPath,
                 packages,
                 cancellationToken));
             return;

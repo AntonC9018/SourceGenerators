@@ -48,6 +48,20 @@ public sealed class PackageConsumptionTestBuilder
         return AddConsumer(ConsumerFixtureKind.ProjectDirectory, path, configure);
     }
 
+    /// <summary>
+    /// Adds a consumer directory which has only the NuGet configuration and <c>global.json</c>.
+    /// <paramref name="verify"/> writes the project and checks it.
+    /// </summary>
+    public PackageConsumptionTestBuilder AddEmptyConsumer(
+        string name,
+        Func<PackageConsumer, Task> verify)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(verify);
+        _consumers.Add(ConsumerFixture.Empty(name, verify));
+        return this;
+    }
+
     public PackageConsumptionTest Build()
     {
         return new PackageConsumptionTest(
