@@ -32,5 +32,52 @@ builds. It uses the repository's `global.json` in the temporary consumer when
 one exists. `AddSingleFileConsumer` and `AddProjectConsumer` can also configure
 expected exit codes and output through `ExpectRun`.
 
+## Steps of your own
+
+`Verify` replaces the default build. It gets the prepared consumer, which can run any dotnet
+command:
+
+```csharp
+consumer => consumer
+    .WithEnvironmentVariable("MY_TOOL_CACHE", "off")
+    .BlockCommands("npm", "npx")
+    .Verify(async prepared =>
+    {
+        var build = await prepared.RunDotNetAsync(["build"], expectedExitCode: 1);
+        Assert.Contains(
+            new SourceDiagnostic("Consumer.cs", Line: 4, Column: 9, IsError: true, "RULE001"),
+            build.ParseDiagnostics());
+    })
+```
+
+- `RunDotNetAsync` throws if the exit code is not the expected one.
+- `BlockCommands` proves that the package works without a program. On Linux and macOS the program
+  exits with code 99. On Windows every directory that contains it is left out of `PATH`.
+- `Packages` has the metadata and files of each tested package. `NuGetPackageFile.ReadAsync` reads
+  the same from any `.nupkg`.
+
+## Other packages
+
+A consumer can only restore the tested packages. `AllowNuGetOrg()` on the test builder also allows
+nuget.org, but never for the tested package ids.
+
+## Testing packages that are already built
+
+Set `PACKAGE_TESTING_DIRECTORY` (or `LocalNuGetPackageTesterOptions.PackageDirectory`) to a
+directory of `.nupkg` files, and the tests use those files instead of packing. This lets a release
+workflow run the same tests on the exact files it publishes:
+
+```yaml
+- run: dotnet pack --configuration Release --output artifacts
+- run: dotnet test
+  env:
+    PACKAGE_TESTING_DIRECTORY: artifacts
+```
+
+A relative path starts at the repository root. A test fails if the directory does not have exactly
+one package with the id of each project passed to `AddPackage`.
+
+## Scope
+
 The library targets `net10.0`. It contains the package-test setup only; the
 generator snapshot helpers remain in the `SourceGeneration.Testing` project.
