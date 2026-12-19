@@ -28,14 +28,13 @@ internal sealed class PackingPackageSource(
     // Packing two projects at once could write the output of a shared dependency twice.
     private static readonly SemaphoreSlim PackLock = new(1);
 
-    private static readonly Dictionary<(string ProjectPath, string Configuration), PackageContent>
-        Packages = new();
+    private static readonly Dictionary<PackKey, PackageContent> Packages = new();
 
     public async Task<PackageContent> GetPackageAsync(
         string projectPath,
         CancellationToken cancellationToken)
     {
-        var key = (projectPath, configuration);
+        var key = new PackKey(repositoryRoot, projectPath, configuration);
         await PackLock.WaitAsync(cancellationToken);
         try
         {
@@ -52,6 +51,12 @@ internal sealed class PackingPackageSource(
             PackLock.Release();
         }
     }
+
+    /// <summary>The root counts too: its <c>global.json</c> selects the SDK that packs.</summary>
+    private readonly record struct PackKey(
+        string RepositoryRoot,
+        string ProjectPath,
+        string Configuration);
 
     private async Task<PackageContent> PackAsync(
         string projectPath,

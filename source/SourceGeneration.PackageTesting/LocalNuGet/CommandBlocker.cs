@@ -22,7 +22,7 @@ internal static class CommandBlocker
             : PrependStubs(currentPath, commands, stubDirectory);
     }
 
-    internal static string RemoveDirectoriesWithCommands(
+    private static string RemoveDirectoriesWithCommands(
         string currentPath,
         IReadOnlyCollection<string> commands)
     {
@@ -34,8 +34,10 @@ internal static class CommandBlocker
 
     private static bool ContainsWindowsCommand(string directory, string command)
     {
-        return WindowsExtensions.Any(extension =>
-            File.Exists(Path.Combine(directory, command + extension)));
+        var path = Path.Combine(directory, command);
+        return WindowsExtensions.Contains(Path.GetExtension(command), StringComparer.OrdinalIgnoreCase)
+            ? File.Exists(path)
+            : WindowsExtensions.Any(extension => File.Exists(path + extension));
     }
 
     private static string PrependStubs(

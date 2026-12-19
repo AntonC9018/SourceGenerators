@@ -101,6 +101,11 @@ internal sealed class PackageTestWorkspace : IDisposable
             ConfigurationConstants.PackageSources,
             new SourceItem(LocalSourceName, FeedPath));
 
+        // A fallback folder of the machine could supply another build of the tested version.
+        settings.AddOrUpdate(
+            ConfigurationConstants.FallbackPackageFolders,
+            new ClearItem());
+
         // Without a mapping of its own, the consumer would inherit the one of the machine.
         settings.AddOrUpdate(
             ConfigurationConstants.PackageSourceMapping,
