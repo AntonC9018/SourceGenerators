@@ -17,6 +17,8 @@ internal sealed record PackageTestDefinition(
 {
     public ConsumerProject Project { get; init; } = ConsumerProject.Default;
 
+    public bool AllowsNuGetOrg { get; init; }
+
     public ImmutableArray<AdditionalProject> AdditionalProjects { get; init; } = [];
 
     public ImmutableSortedDictionary<string, string> BuildProperties { get; init; } =

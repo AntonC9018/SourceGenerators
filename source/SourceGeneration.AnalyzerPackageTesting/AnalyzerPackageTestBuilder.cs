@@ -71,6 +71,12 @@ public sealed class AnalyzerPackageTestBuilder
         return WithSource(path, TestCode.Create(value));
     }
 
+    /// <summary>Lets the consumer restore the dependencies of the package from nuget.org.</summary>
+    public AnalyzerPackageTestBuilder AllowNuGetOrg()
+    {
+        return Define(definition with { AllowsNuGetOrg = true });
+    }
+
     /// <summary>
     /// Adds a project which the consumer references. It doesn't reference the tested package, and its
     /// diagnostics are not checked.

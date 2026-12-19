@@ -44,6 +44,7 @@ await AnalyzerPackageTestBuilder
 ## Project
 
 - `InProject` sets the target framework, language version and nullable context.
+- `AllowNuGetOrg` is needed when the package has dependencies.
 - `WithBuildProperty`, `WithSeverity` and `WithOption` configure the project and its `.editorconfig`.
 - `WithEditorConfigFromPackage` starts the `.editorconfig` with a file of the package.
 - `WithAdditionalProject` adds a project that the consumer references.

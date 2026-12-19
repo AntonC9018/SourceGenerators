@@ -4,4 +4,8 @@
         <ProjectReference Include="../SourceGeneration.PackageTesting/SourceGeneration.PackageTesting.csproj" />
         <ProjectReference Include="../../tests/ProbeRules/ProbeRules.csproj" />
     </ItemGroup>
+    <ItemGroup>
+        <!-- Internal, so that DiagnosticPatternTests can test it directly. -->
+        <Compile Include="../SourceGeneration.AnalyzerPackageTesting/DiagnosticPattern.cs" Link="DiagnosticPattern.cs" />
+    </ItemGroup>
 </Project>

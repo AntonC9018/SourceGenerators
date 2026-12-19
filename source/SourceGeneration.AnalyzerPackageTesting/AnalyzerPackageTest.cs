@@ -14,11 +14,15 @@ internal sealed record AnalyzerPackageTest(
     {
         var tester = Definition.Tester
             ?? await LocalNuGetPackageTester.CreateAsync(callerFilePath: Definition.CallerFilePath);
-        var test = new PackageConsumptionTestBuilder(Definition.Name)
+        var builder = new PackageConsumptionTestBuilder(Definition.Name)
             .AddPackage(Definition.PackageProject)
-            .AddEmptyConsumer(ConsumerFiles.ProjectName, VerifyAsync)
-            .Build();
-        await tester.AssertAsync(test);
+            .AddEmptyConsumer(ConsumerFiles.ProjectName, VerifyAsync);
+        if (Definition.AllowsNuGetOrg)
+        {
+            builder.AllowNuGetOrg();
+        }
+
+        await tester.AssertAsync(builder.Build());
     }
 
     private async Task VerifyAsync(PackageConsumer consumer)

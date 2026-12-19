@@ -40,22 +40,18 @@ internal sealed record DiagnosticPattern(
         ImmutableArray<DiagnosticPattern> expected,
         ImmutableArray<ReportedDiagnostic> reported)
     {
-        var unexpected = reported.ToList();
+        // The index of the pattern that each diagnostic belongs to.
+        var owners = new int?[reported.Length];
         var missing = new List<DiagnosticPattern>();
-
-        // The most specific patterns choose first, so the others can't take their diagnostic.
-        foreach (var pattern in expected.OrderByDescending(pattern => pattern.Specificity))
+        for (var index = 0; index < expected.Length; index++)
         {
-            var index = unexpected.FindIndex(pattern.Matches);
-            if (index < 0)
+            if (!TryAssign(index, new HashSet<int>()))
             {
-                missing.Add(pattern);
-                continue;
+                missing.Add(expected[index]);
             }
-
-            unexpected.RemoveAt(index);
         }
 
+        var unexpected = reported.Where((_, index) => owners[index] is null).ToList();
         if (missing.Count == 0 && unexpected.Count == 0)
         {
             return null;
@@ -65,14 +61,33 @@ internal sealed record DiagnosticPattern(
         AppendList(difference, "Missing diagnostics:", missing);
         AppendList(difference, "Unexpected diagnostics:", unexpected);
         return difference.ToString();
+
+        // A diagnostic can match several patterns, so an earlier pattern moves to another diagnostic
+        // when a later one needs its first choice.
+        bool TryAssign(int pattern, HashSet<int> visited)
+        {
+            for (var index = 0; index < reported.Length; index++)
+            {
+                if (!expected[pattern].Matches(reported[index]) || !visited.Add(index))
+                {
+                    continue;
+                }
+
+                if (owners[index] is not { } owner || TryAssign(owner, visited))
+                {
+                    owners[index] = pattern;
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     public override string ToString()
     {
         return $"{Location?.ToString() ?? "(any location)"}: {Severity?.ToString() ?? "(any severity)"} {Id}";
     }
-
-    private int Specificity => (Location is null ? 0 : 2) + (Severity is null ? 0 : 1);
 
     private bool Matches(ReportedDiagnostic diagnostic)
     {
