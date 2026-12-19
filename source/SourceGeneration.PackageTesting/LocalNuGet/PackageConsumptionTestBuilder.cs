@@ -78,7 +78,6 @@ public sealed class ConsumerFixtureBuilder
     private RunOptions? _run;
     private CodeFixExpectation? _codeFix;
     private Func<PackageConsumer, Task>? _verify;
-    private readonly Dictionary<string, string> _environment = new();
     private readonly List<string> _blockedCommands = new();
 
     internal ConsumerFixtureBuilder(ConsumerFixtureKind kind, string path)
@@ -134,14 +133,6 @@ public sealed class ConsumerFixtureBuilder
         return this;
     }
 
-    public ConsumerFixtureBuilder WithEnvironmentVariable(string name, string value)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(value);
-        _environment[name] = value;
-        return this;
-    }
-
     /// <summary>
     /// Makes commands fail or disappear, to show that the package does not need them.
     /// </summary>
@@ -179,7 +170,6 @@ public sealed class ConsumerFixtureBuilder
         return fixture with
         {
             Verify = _verify,
-            Environment = _environment,
             BlockedCommands = _blockedCommands,
         };
     }

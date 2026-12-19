@@ -60,9 +60,6 @@ internal sealed record ConsumerFixture
 
     public Func<PackageConsumer, Task>? Verify { get; init; }
 
-    public IReadOnlyDictionary<string, string> Environment { get; init; } =
-        new Dictionary<string, string>();
-
     public IReadOnlyCollection<string> BlockedCommands { get; init; } = [];
 
     internal ConsumerFixtureKind Kind { get; }
@@ -113,7 +110,7 @@ public sealed record LocalNuGetPackageTesterOptions
     /// never pack. A relative path starts at the repository root.
     /// </summary>
     public string? PackageDirectory { get; init; } =
-        System.Environment.GetEnvironmentVariable(PackageDirectoryVariable);
+        Environment.GetEnvironmentVariable(PackageDirectoryVariable);
 }
 
 internal enum ConsumerFixtureKind

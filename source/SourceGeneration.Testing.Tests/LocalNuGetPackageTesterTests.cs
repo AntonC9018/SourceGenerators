@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -159,11 +160,12 @@ public sealed class LocalNuGetPackageTesterTests
         await AssertConsumerAsync(
             repository,
             consumer => consumer
-                .WithEnvironmentVariable("PROBE", "value")
                 .BlockCommands("git")
                 .Verify(async prepared =>
                 {
-                    var run = await prepared.RunDotNetAsync(["run"]);
+                    var run = await prepared.RunDotNetAsync(
+                        ["run"],
+                        environment: new Dictionary<string, string?> { ["PROBE"] = "value" });
                     Assert.Contains("variable: value", run.StandardOutput);
                     Assert.Contains("blocked: True", run.StandardOutput);
                 }));

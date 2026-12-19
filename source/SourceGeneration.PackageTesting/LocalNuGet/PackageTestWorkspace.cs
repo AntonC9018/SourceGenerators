@@ -48,21 +48,19 @@ internal sealed class PackageTestWorkspace : IDisposable
     /// The variables that isolate a consumer. NUGET_PACKAGES wins over NuGet.Config, so it has to be
     /// set here too.
     /// </summary>
-    public IReadOnlyDictionary<string, string> CreateEnvironment(ConsumerFixture fixture)
+    public IReadOnlyDictionary<string, string?> CreateEnvironment(
+        IReadOnlyCollection<string> blockedCommands)
     {
-        var environment = new Dictionary<string, string>(fixture.Environment)
+        var environment = new Dictionary<string, string?>
         {
             ["NUGET_PACKAGES"] = GlobalPackagesPath,
         };
-        if (fixture.BlockedCommands.Count != 0)
+        if (blockedCommands.Count != 0)
         {
             const string pathVariable = "PATH";
-            var currentPath = fixture.Environment.TryGetValue(pathVariable, out var configuredPath)
-                ? configuredPath
-                : Environment.GetEnvironmentVariable(pathVariable) ?? string.Empty;
             environment[pathVariable] = CommandBlocker.CreatePath(
-                currentPath,
-                fixture.BlockedCommands,
+                Environment.GetEnvironmentVariable(pathVariable) ?? string.Empty,
+                blockedCommands,
                 stubDirectory: Path.Combine(RootPath, $"blocked-commands-{Guid.NewGuid():N}"));
         }
 

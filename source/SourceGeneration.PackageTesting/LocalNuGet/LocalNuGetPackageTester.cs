@@ -159,7 +159,7 @@ public sealed class LocalNuGetPackageTester
             cancellationToken);
         CopyRepositoryGlobalJson(consumerDirectory);
 
-        var dotNet = _dotNet.WithEnvironment(workspace.CreateEnvironment(fixture));
+        var dotNet = _dotNet.WithEnvironment(workspace.CreateEnvironment(fixture.BlockedCommands));
         if (fixture.Verify is { } verify)
         {
             await verify(new PackageConsumer(

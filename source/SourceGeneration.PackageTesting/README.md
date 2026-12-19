@@ -39,7 +39,6 @@ command:
 
 ```csharp
 consumer => consumer
-    .WithEnvironmentVariable("MY_TOOL_CACHE", "off")
     .BlockCommands("npm", "npx")
     .Verify(async prepared =>
     {
@@ -50,7 +49,8 @@ consumer => consumer
     })
 ```
 
-- `RunDotNetAsync` throws if the exit code is not the expected one.
+- `RunDotNetAsync` throws if the exit code is not the expected one. It can also set or remove
+  environment variables.
 - `BlockCommands` proves that the package works without a program. On Linux and macOS the program
   exits with code 99. On Windows every directory that contains it is left out of `PATH`.
 - `Packages` has the metadata and files of each tested package. `NuGetPackageFile.ReadAsync` reads

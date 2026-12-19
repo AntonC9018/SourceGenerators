@@ -18,7 +18,7 @@ internal sealed class DotNetCli
             configuration,
             timeout,
             Cli.Wrap("dotnet")
-                .AddEnvironmentVariables(new Dictionary<string, string>
+                .AddEnvironmentVariables(new Dictionary<string, string?>
                 {
                     ["DOTNET_NOLOGO"] = "1",
                     ["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1",
@@ -35,7 +35,7 @@ internal sealed class DotNetCli
         _baseCommand = baseCommand;
     }
 
-    public DotNetCli WithEnvironment(IReadOnlyDictionary<string, string> variables)
+    public DotNetCli WithEnvironment(IReadOnlyDictionary<string, string?> variables)
     {
         return new DotNetCli(
             _configuration,
@@ -178,7 +178,7 @@ internal sealed class DotNetTarget
 
     public DotNetCommandBuilder FormatAnalyzers(string diagnosticId)
     {
-        var command = _baseCommand.AddEnvironmentVariables(new Dictionary<string, string>
+        var command = _baseCommand.AddEnvironmentVariables(new Dictionary<string, string?>
         {
             ["Configuration"] = _configuration,
         });
@@ -269,7 +269,7 @@ internal static class CommandExtensions
     /// <summary>CliWrap's own method replaces the variables that were set before.</summary>
     public static Command AddEnvironmentVariables(
         this Command command,
-        IReadOnlyDictionary<string, string> variables)
+        IReadOnlyDictionary<string, string?> variables)
     {
         var merged = new Dictionary<string, string?>(command.EnvironmentVariables);
         foreach (var (name, value) in variables)

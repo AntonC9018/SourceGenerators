@@ -41,15 +41,20 @@ public sealed class PackageConsumer
     }
 
     /// <summary>
-    /// Runs dotnet in <see cref="Directory"/>, isolated from the packages of this machine.
+    /// Runs dotnet in <see cref="Directory"/>, isolated from the packages of this machine. The extra
+    /// variables in <paramref name="environment"/> remove a variable if their value is null.
     /// </summary>
     /// <exception cref="DotNetCommandFailedException">The exit code is another one.</exception>
     public async Task<DotNetCommandResult> RunDotNetAsync(
         IReadOnlyList<string> arguments,
-        int expectedExitCode = 0)
+        int expectedExitCode = 0,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
-        var result = await _dotNet.ExecuteAsync(
-            _dotNet.ForArguments(arguments, Directory),
+        var dotNet = environment is null
+            ? _dotNet
+            : _dotNet.WithEnvironment(environment);
+        var result = await dotNet.ExecuteAsync(
+            dotNet.ForArguments(arguments, Directory),
             _cancellationToken);
         if (result.ExitCode != expectedExitCode)
         {
