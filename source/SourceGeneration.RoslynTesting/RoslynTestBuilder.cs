@@ -1,6 +1,5 @@
 using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -98,20 +97,10 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     /// <summary>Sets the <c>.editorconfig</c> severity of every rule reported by the primary analyzer.</summary>
     public TSelf WithSeverity(ReportDiagnostic severity)
     {
-        var formatted = FormatSeverity(severity);
-        var options = Definition.EditorConfigOptions.ToBuilder();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var descriptor in Definition.Analyzers[0].SupportedDiagnostics)
-        {
-            if (seen.Add(descriptor.Id))
-            {
-                options.Add(new KeyValuePair<string, string>(
-                    $"dotnet_diagnostic.{descriptor.Id}.severity",
-                    formatted));
-            }
-        }
-
-        return Define(Definition with { EditorConfigOptions = options.ToImmutable() });
+        var ids = Definition.Analyzers[0].SupportedDiagnostics
+            .Select(rule => rule.Id)
+            .Distinct(StringComparer.Ordinal);
+        return Configure(options => options.WithSeverity(ids, severity));
     }
 
     /// <summary>Sets the <c>.editorconfig</c> severity of a rule.</summary>
@@ -125,19 +114,13 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     /// <summary>Sets the <c>.editorconfig</c> severity of a diagnostic ID.</summary>
     public TSelf WithSeverity(string diagnosticId, ReportDiagnostic severity)
     {
-        ValidateKey(diagnosticId, nameof(diagnosticId));
-
-        return WithOption($"dotnet_diagnostic.{diagnosticId}.severity", FormatSeverity(severity));
+        return Configure(options => options.WithSeverity(diagnosticId, severity));
     }
 
     /// <summary>Sets an <c>.editorconfig</c> option under <c>[*.cs]</c>.</summary>
     public TSelf WithOption(string key, string value)
     {
-        ValidateKey(key, nameof(key));
-        ValidateValue(value, nameof(value));
-
-        var entry = new KeyValuePair<string, string>(key, value);
-        return Define(Definition with { EditorConfigOptions = Definition.EditorConfigOptions.Add(entry) });
+        return Configure(options => options.With(key, value));
     }
 
     /// <summary>
@@ -146,19 +129,15 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
     /// </summary>
     public TSelf WithOption(DiagnosticDescriptor rule, string name, string value)
     {
-        ArgumentNullException.ThrowIfNull(rule);
-        ValidateKey(name, nameof(name));
-
-        return WithOption($"dotnet_code_quality.{rule.Id}.{name}", value);
+        return Configure(options => options.With(rule, name, value));
     }
 
     /// <summary>Sets an MSBuild build property in <c>.globalconfig</c> (<c>build_property.{name}</c>).</summary>
     public TSelf WithBuildProperty(string name, string value)
     {
-        ValidateKey(name, nameof(name));
-        ValidateValue(value, nameof(value));
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-        var entry = new KeyValuePair<string, string>($"build_property.{name}", value);
+        var entry = EditorConfigOptions.CreateEntry($"build_property.{name}", value);
         return Define(Definition with { GlobalConfigOptions = Definition.GlobalConfigOptions.Add(entry) });
     }
 
@@ -185,6 +164,11 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
         return (TSelf)this;
     }
 
+    private TSelf Configure(Func<EditorConfigOptions, EditorConfigOptions> change)
+    {
+        return Define(Definition with { EditorConfigOptions = change(Definition.EditorConfigOptions) });
+    }
+
     private TSelf WithConfigFile(string path, string value)
     {
         var file = CreateFile(path, TestCode.Create(value));
@@ -196,37 +180,5 @@ public abstract class RoslynTestBuilder<TSelf> : TestExpectations<TSelf>
         ArgumentNullException.ThrowIfNull(value);
 
         return new TestSource(TestSource.Root(path), value);
-    }
-
-    private static string FormatSeverity(ReportDiagnostic severity)
-    {
-        return severity switch
-        {
-            ReportDiagnostic.Default => "default",
-            ReportDiagnostic.Error => "error",
-            ReportDiagnostic.Warn => "warning",
-            ReportDiagnostic.Info => "suggestion",
-            ReportDiagnostic.Hidden => "silent",
-            ReportDiagnostic.Suppress => "none",
-            _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "Unsupported diagnostic severity."),
-        };
-    }
-
-    private static void ValidateKey(string value, string paramName)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value, paramName);
-        if (value.AsSpan().IndexOfAny("\r\n=#;[]") >= 0)
-        {
-            throw new ArgumentException("Configuration key contains invalid characters.", paramName);
-        }
-    }
-
-    private static void ValidateValue(string value, string paramName)
-    {
-        ArgumentNullException.ThrowIfNull(value, paramName);
-        if (value.Contains('\r') || value.Contains('\n'))
-        {
-            throw new ArgumentException("Configuration value cannot contain line breaks.", paramName);
-        }
     }
 }

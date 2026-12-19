@@ -92,3 +92,8 @@ TestCode.Create($"class {InterpolateDiagnostic(
 
 `ExpectDiagnostic(DiagnosticResult)` passes a separate Roslyn expectation through. It does
 not modify a diagnostic already declared by an interpolation marker.
+
+## Other test libraries
+
+`TestCode.Parse` returns the source without markup, and the positions of its spans and marked
+diagnostics. `EditorConfigOptions` formats severities and options for an `.editorconfig`.
