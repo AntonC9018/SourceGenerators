@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -31,6 +32,29 @@ public sealed class LocalNuGetPackageTesterTests
 
         Assert.NotNull(package);
         Assert.Equal("1.0.0", package.Version);
+    }
+
+    [Fact]
+    public async Task PacksProjectOncePerProcess()
+    {
+        using var repository = TestRepository.Create();
+        repository.WriteConsumer(ConsumerPath, "");
+        var tester = await LocalNuGetPackageTester.CreateAsync(
+            repository.Root,
+            new LocalNuGetPackageTesterOptions { PackageDirectory = null });
+        var versions = new ConcurrentBag<string>();
+        var test = CreateTest(consumer => consumer.Verify(prepared =>
+            {
+                versions.Add(prepared.Packages[TestRepository.PackageId].Version);
+                return Task.CompletedTask;
+            }))
+            .Build();
+
+        await Task.WhenAll(tester.AssertAsync(test), tester.AssertAsync(test));
+        repository.SetPackageVersion("2.0.0");
+        await tester.AssertAsync(test);
+
+        Assert.Equal(["1.0.0", "1.0.0", "1.0.0"], versions);
     }
 
     [Fact]

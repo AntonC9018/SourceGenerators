@@ -77,6 +77,10 @@ workflow run the same tests on the exact files it publishes:
 A relative path starts at the repository root. A test fails if the directory does not have exactly
 one package with the id of each project passed to `AddPackage`.
 
+## Speed
+
+Each project is packed once per test process, so test classes can run in parallel.
+
 ## Scope
 
 The library targets `net10.0`. It contains the package-test setup only; the

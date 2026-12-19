@@ -7,40 +7,92 @@ using System.Threading.Tasks;
 
 namespace SourceGeneration.Testing.LocalNuGet;
 
-/// <summary>Puts the package of a project into the feed that consumers restore from.</summary>
+/// <summary>Supplies the package of a project.</summary>
 internal interface IPackageSource
 {
-    Task AddToFeedAsync(
-        DotNetTarget project,
-        string feedPath,
+    Task<PackageContent> GetPackageAsync(
+        string projectPath,
         CancellationToken cancellationToken);
 }
 
-internal sealed class PackingPackageSource(DotNetCli dotNet) : IPackageSource
+internal sealed record PackageContent(string FileName, byte[] Bytes);
+
+/// <summary>
+/// Packs each project once per process, so every test of a run checks the same package.
+/// </summary>
+internal sealed class PackingPackageSource(
+    DotNetCli dotNet,
+    string configuration,
+    string repositoryRoot) : IPackageSource
 {
-    public Task AddToFeedAsync(
-        DotNetTarget project,
-        string feedPath,
+    // Packing two projects at once could write the output of a shared dependency twice.
+    private static readonly SemaphoreSlim PackLock = new(1);
+
+    private static readonly Dictionary<(string ProjectPath, string Configuration), PackageContent>
+        Packages = new();
+
+    public async Task<PackageContent> GetPackageAsync(
+        string projectPath,
         CancellationToken cancellationToken)
     {
-        return dotNet.ExecuteCheckedAsync(
-            project.Pack().OutputTo(feedPath),
-            cancellationToken);
+        var key = (projectPath, configuration);
+        await PackLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (!Packages.TryGetValue(key, out var package))
+            {
+                package = await PackAsync(projectPath, cancellationToken);
+                Packages.Add(key, package);
+            }
+
+            return package;
+        }
+        finally
+        {
+            PackLock.Release();
+        }
+    }
+
+    private async Task<PackageContent> PackAsync(
+        string projectPath,
+        CancellationToken cancellationToken)
+    {
+        var output = Directory.CreateTempSubdirectory("SourceGeneration.PackageTesting-");
+        try
+        {
+            await dotNet.ExecuteCheckedAsync(
+                dotNet.ForProject(projectPath, repositoryRoot).Pack().OutputTo(output.FullName),
+                cancellationToken);
+
+            var paths = PackageFiles.Enumerate(output.FullName).ToArray();
+            if (paths.Length != 1)
+            {
+                throw new InvalidOperationException(
+                    $"Expected '{projectPath}' to produce exactly one .nupkg, "
+                    + $"but found {paths.Length}.");
+            }
+
+            return await PackageFiles.ReadAsync(paths[0], cancellationToken);
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
     }
 }
 
 /// <summary>Uses the exact files of an earlier <c>dotnet pack</c> and never packs.</summary>
 internal sealed class ExistingPackageSource(
     DotNetCli dotNet,
+    string repositoryRoot,
     string packageDirectory) : IPackageSource
 {
-    public async Task AddToFeedAsync(
-        DotNetTarget project,
-        string feedPath,
+    public async Task<PackageContent> GetPackageAsync(
+        string projectPath,
         CancellationToken cancellationToken)
     {
         var evaluation = await dotNet.ExecuteCheckedAsync(
-            project.GetProperty("PackageId"),
+            dotNet.ForProject(projectPath, repositoryRoot).GetProperty("PackageId"),
             cancellationToken);
         var packageId = evaluation.StandardOutput.Trim();
 
@@ -63,7 +115,7 @@ internal sealed class ExistingPackageSource(
                 $"Expected one package '{packageId}' in '{packageDirectory}', but found {found}.");
         }
 
-        File.Copy(matches[0], Path.Combine(feedPath, Path.GetFileName(matches[0])));
+        return await PackageFiles.ReadAsync(matches[0], cancellationToken);
     }
 }
 
@@ -75,5 +127,14 @@ internal static class PackageFiles
             .EnumerateFiles(directory, "*.nupkg")
             .Where(static path =>
                 !path.EndsWith(".symbols.nupkg", StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static async Task<PackageContent> ReadAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        return new PackageContent(
+            Path.GetFileName(path),
+            await File.ReadAllBytesAsync(path, cancellationToken));
     }
 }

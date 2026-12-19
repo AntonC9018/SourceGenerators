@@ -23,9 +23,10 @@ public sealed class LocalNuGetPackageTester
             options.Configuration,
             options.CommandTimeout);
         _packageSource = string.IsNullOrWhiteSpace(options.PackageDirectory)
-            ? new PackingPackageSource(_dotNet)
+            ? new PackingPackageSource(_dotNet, options.Configuration, repositoryRoot)
             : new ExistingPackageSource(
                 _dotNet,
+                repositoryRoot,
                 ResolveRepositoryPath(options.PackageDirectory));
         _fixtureSetup = new ConsumerFixtureSetupHelper(RepositoryRoot);
     }
@@ -122,28 +123,11 @@ public sealed class LocalNuGetPackageTester
                     projectPath);
             }
 
-            var existingPackages = PackageFiles.Enumerate(feedPath)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var content = await _packageSource.GetPackageAsync(projectPath, cancellationToken);
+            var packagePath = Path.Combine(feedPath, content.FileName);
+            await File.WriteAllBytesAsync(packagePath, content.Bytes, cancellationToken);
 
-            await _packageSource.AddToFeedAsync(
-                _dotNet.ForProject(projectPath, RepositoryRoot),
-                feedPath,
-                cancellationToken);
-
-            var newPackages = PackageFiles.Enumerate(feedPath)
-                .Where(path => !existingPackages.Contains(path))
-                .ToArray();
-
-            if (newPackages.Length != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected '{projectPath}' to produce exactly one .nupkg, "
-                    + $"but found {newPackages.Length}.");
-            }
-
-            var package = await NuGetPackageFile.ReadAsync(
-                newPackages[0],
-                cancellationToken);
+            var package = await NuGetPackageFile.ReadAsync(packagePath, cancellationToken);
             if (!packages.TryAdd(package.Id, package))
             {
                 throw new InvalidOperationException(
