@@ -24,6 +24,13 @@ internal sealed class AnalyzerPackageTestRun(
     /// </summary>
     private const int MaxFixPasses = 10;
 
+    /// <summary>
+    /// dotnet format applies the kind of fix that the first diagnostic offers. With several
+    /// processors the analyzers report in a random order, so the fixed source would vary.
+    /// </summary>
+    private static readonly ImmutableDictionary<string, string?> RepeatableOrder =
+        ImmutableDictionary<string, string?>.Empty.Add("DOTNET_PROCESSOR_COUNT", "1");
+
     private readonly PackageTestPoint original = points[0];
     private string originalOutput = "";
 
@@ -211,7 +218,8 @@ internal sealed class AnalyzerPackageTestRun(
                     "info",
                     "--diagnostics",
                     rule,
-                ]);
+                ],
+                environment: RepeatableOrder);
         }
 
         if (fix.FormatsWhitespace)
