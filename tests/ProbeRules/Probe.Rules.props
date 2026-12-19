@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../config/Probe.globalconfig" />
+    <CompilerVisibleProperty Include="ProbeSuffix" />
+  </ItemGroup>
+</Project>

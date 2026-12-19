@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="source/SourceGeneration.AnalyzerPackageTesting/SourceGeneration.AnalyzerPackageTesting.csproj" />
   <Project Path="source/SourceGeneration.PackageTesting/SourceGeneration.PackageTesting.csproj" />
   <Project Path="source/SourceGeneration.RoslynTesting/SourceGeneration.RoslynTesting.csproj" />
   <Project Path="source/SourceGeneration.Sdk/SourceGeneration.Sdk.csproj" />

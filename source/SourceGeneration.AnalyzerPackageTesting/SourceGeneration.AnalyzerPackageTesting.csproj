@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>1.0.0</Version>
+    <Description>Test packed analyzers and code fixes in real builds, with typed spans and rules.</Description>
+    <PackageTags>sourcegenerator;analyzer;testing</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../SourceGeneration.PackageTesting/SourceGeneration.PackageTesting.csproj" />
+    <ProjectReference Include="../SourceGeneration.RoslynTesting/SourceGeneration.RoslynTesting.csproj" />
+  </ItemGroup>
+</Project>
