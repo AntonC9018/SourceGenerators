@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace SourceGeneration.Testing.LocalNuGet;
 
@@ -10,11 +11,13 @@ public sealed class PackageConsumptionTest
     internal PackageConsumptionTest(
         string name,
         IReadOnlyList<PackageProject> packages,
-        IReadOnlyList<ConsumerFixture> consumers)
+        IReadOnlyList<ConsumerFixture> consumers,
+        bool allowsNuGetOrg)
     {
         Name = name;
         Packages = packages;
         Consumers = consumers;
+        AllowsNuGetOrg = allowsNuGetOrg;
     }
 
     internal string Name { get; }
@@ -22,6 +25,8 @@ public sealed class PackageConsumptionTest
     internal IReadOnlyList<PackageProject> Packages { get; }
 
     internal IReadOnlyList<ConsumerFixture> Consumers { get; }
+
+    internal bool AllowsNuGetOrg { get; }
 }
 
 internal sealed record CodeFixExpectation(
@@ -53,7 +58,26 @@ internal sealed record ConsumerFixture
 
     public CodeFixExpectation? CodeFix { get; }
 
+    public Func<PackageConsumer, Task>? Verify { get; init; }
+
+    public IReadOnlyCollection<string> BlockedCommands { get; init; } = [];
+
     internal ConsumerFixtureKind Kind { get; }
+
+    public static ConsumerFixture Empty(
+        string name,
+        Func<PackageConsumer, Task> verify)
+    {
+        return new ConsumerFixture(
+            ConsumerFixtureKind.Empty,
+            name,
+            mainProjectPath: null,
+            run: null,
+            codeFix: null)
+        {
+            Verify = verify,
+        };
+    }
 
     public static ConsumerFixture SingleFile(
         string path,
@@ -92,10 +116,21 @@ public sealed record LocalNuGetPackageTesterOptions
     public string Configuration { get; init; } = "Release";
 
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The environment variable that <see cref="PackageDirectory"/> defaults to.</summary>
+    public const string PackageDirectoryVariable = "PACKAGE_TESTING_DIRECTORY";
+
+    /// <summary>
+    /// A directory of packages that are already built. If set, the tests use those exact files and
+    /// never pack. A relative path starts at the repository root.
+    /// </summary>
+    public string? PackageDirectory { get; init; } =
+        Environment.GetEnvironmentVariable(PackageDirectoryVariable);
 }
 
 internal enum ConsumerFixtureKind
 {
     SingleFile,
     ProjectDirectory,
+    Empty,
 }

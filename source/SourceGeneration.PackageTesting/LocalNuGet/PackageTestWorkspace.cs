@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,6 +9,9 @@ namespace SourceGeneration.Testing.LocalNuGet;
 
 internal sealed class PackageTestWorkspace : IDisposable
 {
+    private const string LocalSourceName = "local";
+    private const string NuGetOrgSourceName = "nuget.org";
+
     private bool _deleteOnDispose = true;
 
     private PackageTestWorkspace(string rootPath)
@@ -40,6 +44,29 @@ internal sealed class PackageTestWorkspace : IDisposable
         return new PackageTestWorkspace(rootPath);
     }
 
+    /// <summary>
+    /// The variables that isolate a consumer. NUGET_PACKAGES wins over NuGet.Config, so it has to be
+    /// set here too.
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> CreateEnvironment(
+        IReadOnlyCollection<string> blockedCommands)
+    {
+        var environment = new Dictionary<string, string?>
+        {
+            ["NUGET_PACKAGES"] = GlobalPackagesPath,
+        };
+        if (blockedCommands.Count != 0)
+        {
+            const string pathVariable = "PATH";
+            environment[pathVariable] = CommandBlocker.CreatePath(
+                Environment.GetEnvironmentVariable(pathVariable) ?? string.Empty,
+                blockedCommands,
+                stubDirectory: Path.Combine(RootPath, $"blocked-commands-{Guid.NewGuid():N}"));
+        }
+
+        return environment;
+    }
+
     public string CreateConsumerDirectory(string fixturePath)
     {
         var fixtureName = SanitizeFileName(
@@ -50,9 +77,18 @@ internal sealed class PackageTestWorkspace : IDisposable
         return path;
     }
 
-    public void WriteNuGetConfig(string consumerDirectory)
+    public void WriteNuGetConfig(
+        string consumerDirectory,
+        IEnumerable<string> testedPackageIds,
+        bool allowsNuGetOrg)
     {
-        var settings = new Settings(consumerDirectory, "NuGet.Config");
+        const string fileName = "NuGet.Config";
+
+        // Settings fills a missing file with nuget.org, in front of the clear below.
+        File.WriteAllText(
+            Path.Combine(consumerDirectory, fileName),
+            "<configuration />");
+        var settings = new Settings(consumerDirectory, fileName);
         settings.AddOrUpdate(
             ConfigurationConstants.Config,
             new AddItem(
@@ -63,7 +99,34 @@ internal sealed class PackageTestWorkspace : IDisposable
             new ClearItem());
         settings.AddOrUpdate(
             ConfigurationConstants.PackageSources,
-            new SourceItem("local", FeedPath));
+            new SourceItem(LocalSourceName, FeedPath));
+
+        // A fallback folder of the machine could supply another build of the tested version.
+        settings.AddOrUpdate(
+            ConfigurationConstants.FallbackPackageFolders,
+            new ClearItem());
+
+        // Without a mapping of its own, the consumer would inherit the one of the machine.
+        settings.AddOrUpdate(
+            ConfigurationConstants.PackageSourceMapping,
+            new ClearItem());
+        settings.AddOrUpdate(
+            ConfigurationConstants.PackageSourceMapping,
+            new PackageSourceMappingSourceItem(
+                LocalSourceName,
+                testedPackageIds.Select(static id => new PackagePatternItem(id))));
+        if (allowsNuGetOrg)
+        {
+            settings.AddOrUpdate(
+                ConfigurationConstants.PackageSources,
+                new SourceItem(NuGetOrgSourceName, "https://api.nuget.org/v3/index.json"));
+            settings.AddOrUpdate(
+                ConfigurationConstants.PackageSourceMapping,
+                new PackageSourceMappingSourceItem(
+                    NuGetOrgSourceName,
+                    [new PackagePatternItem("*")]));
+        }
+
         settings.SaveToDisk();
     }
 

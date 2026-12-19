@@ -14,9 +14,9 @@ public sealed class TestCode
 {
     private static readonly Regex MarkerPrefix = new(@"\{\|#(\d+):", RegexOptions.CultureInvariant);
 
-    private readonly MarkedDiagnostic[] markedDiagnostics;
+    private readonly LocatedExpectation[] markedDiagnostics;
 
-    private TestCode(string source, MarkedDiagnostic[] markedDiagnostics)
+    private TestCode(string source, LocatedExpectation[] markedDiagnostics)
     {
         Source = source;
         this.markedDiagnostics = markedDiagnostics;
@@ -80,24 +80,42 @@ public sealed class TestCode
         return new TestCode(string.Join("\n", lines), markedDiagnostics);
     }
 
+    /// <inheritdoc cref="string.ReplaceLineEndings(string)"/>
+    public TestCode ReplaceLineEndings(string replacement)
+    {
+        return new TestCode(Source.ReplaceLineEndings(replacement), markedDiagnostics);
+    }
+
+    /// <summary>Separates the source from its markup.</summary>
+    public ParsedTestCode Parse()
+    {
+        var expectations = new Dictionary<int, DiagnosticExpectation>(markedDiagnostics.Length);
+        foreach (var marked in markedDiagnostics)
+        {
+            expectations.Add(marked.Location, marked.Expectation);
+        }
+
+        return new ParsedTestCode(Source, expectations);
+    }
+
     /// <inheritdoc />
     public override string ToString()
     {
         return Source;
     }
 
-    private readonly record struct MarkedDiagnostic(int Location, DiagnosticExpectation Expectation);
+    private readonly record struct LocatedExpectation(int Location, DiagnosticExpectation Expectation);
 
     [InterpolatedStringHandler]
     public ref struct TestCodeHandler
     {
         private DefaultInterpolatedStringHandler builder;
-        private readonly List<MarkedDiagnostic> markedDiagnostics;
+        private readonly List<LocatedExpectation> markedDiagnostics;
 
         public TestCodeHandler(int literalLength, int formattedCount)
         {
             builder = new DefaultInterpolatedStringHandler(literalLength, formattedCount);
-            markedDiagnostics = new List<MarkedDiagnostic>(formattedCount);
+            markedDiagnostics = new List<LocatedExpectation>(formattedCount);
         }
 
         public void AppendLiteral(string value)
@@ -124,7 +142,7 @@ public sealed class TestCode
                     remapped.Add(marked.Location, fresh);
                 }
 
-                markedDiagnostics.Add(new MarkedDiagnostic(fresh, marked.Expectation));
+                markedDiagnostics.Add(new LocatedExpectation(fresh, marked.Expectation));
             }
 
             var rewritten = MarkerPrefix.Replace(code.Source, match =>
@@ -167,7 +185,7 @@ public sealed class TestCode
             builder.AppendLiteral(marker.Source);
             builder.AppendLiteral("|}");
 
-            markedDiagnostics.Add(new MarkedDiagnostic(location, marker.Expectation));
+            markedDiagnostics.Add(new LocatedExpectation(location, marker.Expectation));
         }
 
         public void AppendFormatted(DiagnosticInterpolation marker, int alignment)

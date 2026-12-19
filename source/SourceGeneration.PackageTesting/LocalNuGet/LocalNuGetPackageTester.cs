@@ -11,6 +11,7 @@ namespace SourceGeneration.Testing.LocalNuGet;
 public sealed class LocalNuGetPackageTester
 {
     private readonly DotNetCli _dotNet;
+    private readonly IPackageSource _packageSource;
     private readonly ConsumerFixtureSetupHelper _fixtureSetup;
 
     private LocalNuGetPackageTester(
@@ -21,6 +22,12 @@ public sealed class LocalNuGetPackageTester
         _dotNet = new DotNetCli(
             options.Configuration,
             options.CommandTimeout);
+        _packageSource = string.IsNullOrWhiteSpace(options.PackageDirectory)
+            ? new PackingPackageSource(_dotNet, options.Configuration, repositoryRoot)
+            : new ExistingPackageSource(
+                _dotNet,
+                repositoryRoot,
+                ResolveRepositoryPath(options.PackageDirectory));
         _fixtureSetup = new ConsumerFixtureSetupHelper(RepositoryRoot);
     }
 
@@ -57,7 +64,7 @@ public sealed class LocalNuGetPackageTester
         using var workspace = PackageTestWorkspace.Create(test.Name);
         try
         {
-            var packageVersions = await PackPackagesAsync(
+            var packages = await FillFeedAsync(
                 test.Packages,
                 workspace.FeedPath,
                 cancellationToken);
@@ -66,8 +73,9 @@ public sealed class LocalNuGetPackageTester
             {
                 await AssertConsumerAsync(
                     fixture,
-                    packageVersions,
+                    packages,
                     workspace,
+                    test.AllowsNuGetOrg,
                     cancellationToken);
             }
         }
@@ -97,12 +105,12 @@ public sealed class LocalNuGetPackageTester
         }
     }
 
-    private async Task<IReadOnlyDictionary<string, string>> PackPackagesAsync(
+    private async Task<IReadOnlyDictionary<string, NuGetPackageFile>> FillFeedAsync(
         IReadOnlyList<PackageProject> packageProjects,
         string feedPath,
         CancellationToken cancellationToken)
     {
-        var versions = new Dictionary<string, string>(
+        var packages = new Dictionary<string, NuGetPackageFile>(
             StringComparer.OrdinalIgnoreCase);
 
         foreach (var packageProject in packageProjects)
@@ -115,60 +123,59 @@ public sealed class LocalNuGetPackageTester
                     projectPath);
             }
 
-            var project = _dotNet.ForProject(projectPath, RepositoryRoot);
-            var existingPackages = EnumeratePackages(feedPath)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var content = await _packageSource.GetPackageAsync(projectPath, cancellationToken);
+            var packagePath = Path.Combine(feedPath, content.FileName);
+            await File.WriteAllBytesAsync(packagePath, content.Bytes, cancellationToken);
 
-            await _dotNet.ExecuteCheckedAsync(
-                project.Pack().OutputTo(feedPath),
-                cancellationToken);
-
-            var newPackages = EnumeratePackages(feedPath)
-                .Where(path => !existingPackages.Contains(path))
-                .ToArray();
-
-            if (newPackages.Length != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Expected '{projectPath}' to produce exactly one .nupkg, "
-                    + $"but found {newPackages.Length}.");
-            }
-
-            var package = await NuGetPackageReader.ReadIdentityAsync(
-                newPackages[0],
-                cancellationToken);
-            if (!versions.TryAdd(package.Id, package.Version))
+            var package = await NuGetPackageFile.ReadAsync(packagePath, cancellationToken);
+            if (!packages.TryAdd(package.Id, package))
             {
                 throw new InvalidOperationException(
                     $"Package id '{package.Id}' was produced more than once.");
             }
         }
 
-        return versions;
+        return packages;
     }
 
     private async Task AssertConsumerAsync(
         ConsumerFixture fixture,
-        IReadOnlyDictionary<string, string> packageVersions,
+        IReadOnlyDictionary<string, NuGetPackageFile> packages,
         PackageTestWorkspace workspace,
+        bool allowsNuGetOrg,
         CancellationToken cancellationToken)
     {
         var consumerDirectory = workspace.CreateConsumerDirectory(fixture.Path);
         cancellationToken.ThrowIfCancellationRequested();
-        workspace.WriteNuGetConfig(consumerDirectory);
+        workspace.WriteNuGetConfig(consumerDirectory, packages.Keys, allowsNuGetOrg);
 
         var consumer = await _fixtureSetup.PrepareAsync(
             fixture,
             consumerDirectory,
-            packageVersions,
+            packages.ToDictionary(
+                static package => package.Key,
+                static package => package.Value.Version,
+                StringComparer.OrdinalIgnoreCase),
             cancellationToken);
         CopyRepositoryGlobalJson(consumerDirectory);
+
+        var dotNet = _dotNet.WithEnvironment(workspace.CreateEnvironment(fixture.BlockedCommands));
+        if (fixture.Verify is { } verify)
+        {
+            await verify(new PackageConsumer(
+                dotNet,
+                consumerDirectory,
+                packages,
+                cancellationToken));
+            return;
+        }
+
         var target = consumer.Kind switch
         {
-            ConsumerFixtureKind.SingleFile => _dotNet.ForFile(
+            ConsumerFixtureKind.SingleFile => dotNet.ForFile(
                 consumer.TargetPath,
                 consumerDirectory),
-            ConsumerFixtureKind.ProjectDirectory => _dotNet.ForProject(
+            ConsumerFixtureKind.ProjectDirectory => dotNet.ForProject(
                 consumer.TargetPath,
                 consumerDirectory),
             _ => throw new ArgumentOutOfRangeException(
@@ -179,13 +186,14 @@ public sealed class LocalNuGetPackageTester
 
         if (fixture.CodeFix is null)
         {
-            await _dotNet.ExecuteCheckedAsync(
+            await dotNet.ExecuteCheckedAsync(
                 target.Build().NoCache(),
                 cancellationToken);
         }
         else
         {
             await AssertCodeFixAsync(
+                dotNet,
                 target,
                 fixture.CodeFix,
                 consumerDirectory,
@@ -197,7 +205,7 @@ public sealed class LocalNuGetPackageTester
             return;
         }
 
-        var result = await _dotNet.ExecuteAsync(
+        var result = await dotNet.ExecuteAsync(
             target.Run().NoBuild(),
             cancellationToken);
         AssertRunResult(result, fixture.Run);
@@ -221,6 +229,7 @@ public sealed class LocalNuGetPackageTester
     }
 
     private async Task AssertCodeFixAsync(
+        DotNetCli dotNet,
         DotNetTarget target,
         CodeFixExpectation codeFix,
         string consumerDirectory,
@@ -248,7 +257,7 @@ public sealed class LocalNuGetPackageTester
         var build = target.Build()
             .NoCache()
             .WarningsAsErrors(codeFix.DiagnosticId);
-        var beforeFix = await _dotNet.ExecuteAsync(build, cancellationToken);
+        var beforeFix = await dotNet.ExecuteAsync(build, cancellationToken);
         if (beforeFix.IsSuccess)
         {
             throw new DotNetCommandFailedException(
@@ -265,7 +274,7 @@ public sealed class LocalNuGetPackageTester
         }
 
         var format = target.FormatAnalyzers(codeFix.DiagnosticId);
-        await _dotNet.ExecuteCheckedAsync(format, cancellationToken);
+        await dotNet.ExecuteCheckedAsync(format, cancellationToken);
 
         var actualSource = await File.ReadAllTextAsync(
             sourcePath,
@@ -285,7 +294,7 @@ public sealed class LocalNuGetPackageTester
         var finalBuild = target.Build()
             .NoCache()
             .WarningsAsErrors(codeFix.DiagnosticId);
-        await _dotNet.ExecuteCheckedAsync(finalBuild, cancellationToken);
+        await dotNet.ExecuteCheckedAsync(finalBuild, cancellationToken);
     }
 
     private static bool ContainsDiagnostic(
@@ -358,16 +367,6 @@ public sealed class LocalNuGetPackageTester
             var err = $"{message} Standard error did not contain '{expected.StandardErrorContains}'.";
             throw new DotNetCommandFailedException(err, result);
         }
-    }
-
-    private static IEnumerable<string> EnumeratePackages(string feedPath)
-    {
-        return Directory
-            .EnumerateFiles(feedPath, "*.nupkg")
-            .Where(static path =>
-                !path.EndsWith(
-                    ".snupkg",
-                    StringComparison.OrdinalIgnoreCase));
     }
 
     private string ResolveRepositoryPath(string path)

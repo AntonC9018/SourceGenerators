@@ -14,15 +14,47 @@ internal sealed class DotNetCli
     private readonly TimeSpan _timeout;
 
     public DotNetCli(string configuration, TimeSpan timeout)
+        : this(
+            configuration,
+            timeout,
+            Cli.Wrap("dotnet")
+                .AddEnvironmentVariables(new Dictionary<string, string?>
+                {
+                    ["DOTNET_NOLOGO"] = "1",
+                    ["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1",
+                    ["MSBUILDDISABLENODEREUSE"] = "1",
+                })
+                .WithValidation(CommandResultValidation.None))
+    {
+    }
+
+    private DotNetCli(string configuration, TimeSpan timeout, Command baseCommand)
     {
         _configuration = configuration;
         _timeout = timeout;
-        _baseCommand = Cli.Wrap("dotnet")
-            .WithEnvironmentVariables(environment => environment
-                .Set("DOTNET_NOLOGO", "1")
-                .Set("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
-                .Set("MSBUILDDISABLENODEREUSE", "1"))
-            .WithValidation(CommandResultValidation.None);
+        _baseCommand = baseCommand;
+    }
+
+    public DotNetCli WithEnvironment(IReadOnlyDictionary<string, string?> variables)
+    {
+        return new DotNetCli(
+            _configuration,
+            _timeout,
+            _baseCommand.AddEnvironmentVariables(variables));
+    }
+
+    public DotNetCommandBuilder ForArguments(
+        IReadOnlyList<string> arguments,
+        string workingDirectory)
+    {
+        var command = new DotNetCommandBuilder(
+            _baseCommand.WithWorkingDirectory(workingDirectory));
+        foreach (var argument in arguments)
+        {
+            command.Add(argument);
+        }
+
+        return command;
     }
 
     public DotNetTarget ForProject(
@@ -39,7 +71,7 @@ internal sealed class DotNetCli
         return CreateTarget(filePath, workingDirectory, "--file");
     }
 
-    public async Task ExecuteCheckedAsync(
+    public async Task<DotNetCommandResult> ExecuteCheckedAsync(
         DotNetCommandBuilder command,
         CancellationToken cancellationToken)
     {
@@ -50,6 +82,8 @@ internal sealed class DotNetCli
                 "dotnet command failed.",
                 result);
         }
+
+        return result;
     }
 
     public async Task<DotNetCommandResult> ExecuteAsync(
@@ -133,10 +167,21 @@ internal sealed class DotNetTarget
         return CreateCommand("run", _runTargetOption);
     }
 
+    public DotNetCommandBuilder GetProperty(string name)
+    {
+        return new DotNetCommandBuilder(_baseCommand)
+            .Add("msbuild")
+            .Add(_targetPath)
+            .Add("-p:Configuration=" + _configuration)
+            .Add("-getProperty:" + name);
+    }
+
     public DotNetCommandBuilder FormatAnalyzers(string diagnosticId)
     {
-        var command = _baseCommand.WithEnvironmentVariables(
-            environment => environment.Set("Configuration", _configuration));
+        var command = _baseCommand.AddEnvironmentVariables(new Dictionary<string, string?>
+        {
+            ["Configuration"] = _configuration,
+        });
         return new DotNetCommandBuilder(command)
             .Add("format")
             .Add("analyzers")
@@ -219,13 +264,19 @@ internal sealed record DotNetInvocation(
     Command Command,
     IReadOnlyList<string> Arguments);
 
-internal sealed record DotNetCommandResult(
-    string FileName,
-    IReadOnlyList<string> Arguments,
-    string WorkingDirectory,
-    int ExitCode,
-    string StandardOutput,
-    string StandardError)
+internal static class CommandExtensions
 {
-    public bool IsSuccess => ExitCode == 0;
+    /// <summary>CliWrap's own method replaces the variables that were set before.</summary>
+    public static Command AddEnvironmentVariables(
+        this Command command,
+        IReadOnlyDictionary<string, string?> variables)
+    {
+        var merged = new Dictionary<string, string?>(command.EnvironmentVariables);
+        foreach (var (name, value) in variables)
+        {
+            merged[name] = value;
+        }
+
+        return command.WithEnvironmentVariables(merged);
+    }
 }

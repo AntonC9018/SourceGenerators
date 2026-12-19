@@ -26,7 +26,7 @@ internal sealed record TestDefinition(
 
     public ImmutableArray<TestSource> ConfigFiles { get; init; } = [];
 
-    public ImmutableArray<KeyValuePair<string, string>> EditorConfigOptions { get; init; } = [];
+    public EditorConfigOptions EditorConfigOptions { get; init; } = EditorConfigOptions.Empty;
 
     public ImmutableArray<KeyValuePair<string, string>> GlobalConfigOptions { get; init; } = [];
 
@@ -74,24 +74,8 @@ internal sealed record TestDefinition(
 
         if (!EditorConfigOptions.IsEmpty)
         {
-            var hasExisting = merged.ContainsKey(EditorConfigPath);
-            var section = new StringBuilder();
-            if (!hasExisting)
-            {
-                section.Append("root = true\n");
-            }
-            else
-            {
-                section.Append('\n');
-            }
-
-            section.Append("[*.cs]\n");
-            foreach (var option in EditorConfigOptions)
-            {
-                section.Append(option.Key).Append(" = ").Append(option.Value).Append('\n');
-            }
-
-            AppendRaw(EditorConfigPath, section.ToString());
+            var prefix = merged.ContainsKey(EditorConfigPath) ? "\n" : "root = true\n";
+            AppendRaw(EditorConfigPath, prefix + EditorConfigOptions);
         }
 
         if (!GlobalConfigOptions.IsEmpty)

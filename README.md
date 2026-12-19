@@ -17,15 +17,17 @@ Licensed under MIT.
   SDK 1.1.1 and RoslynTesting 1.0.1 or later pin patched testing dependencies;
   see [testing dependencies](docs/testing-dependencies.md) for upgrading from 1.1.0.
 - **`Anton.SourceGeneration.PackageTesting`**: `LocalNuGetPackageTester` packs a project,
-  restores it in a fresh consumer, and verifies diagnostics, code fixes, and builds
+  restores it in a fresh consumer, and runs builds or steps of your own
   ([README](source/SourceGeneration.PackageTesting/README.md)).
+- **`Anton.SourceGeneration.AnalyzerPackageTesting`**: checks the diagnostics and fixes of a packed
+  analyzer in a real project ([README](source/SourceGeneration.AnalyzerPackageTesting/README.md)).
 
 ## Project SDK
 
 Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.3" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.1.4" />
 ```
 
 The project file name selects its role. For a product named `MyRules`:

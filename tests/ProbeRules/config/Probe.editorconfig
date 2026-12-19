@@ -1,0 +1,2 @@
+[*.cs]
+dotnet_diagnostic.PROBE001.severity = error
