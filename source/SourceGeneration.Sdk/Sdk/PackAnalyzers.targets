@@ -1,0 +1,48 @@
+<Project>
+  <!--
+    Packs source generators, analyzers and code fixes into the package of a regular library.
+    Import it after the ProjectReference items marked with PackAsAnalyzer="true".
+    The referenced projects must use Anton.SourceGeneration.Sdk.
+  -->
+  <ItemGroup>
+    <ProjectReference Update="@(ProjectReference)">
+      <OutputItemType Condition="'%(ProjectReference.PackAsAnalyzer)' == 'true'">Analyzer</OutputItemType>
+      <ReferenceOutputAssembly Condition="'%(ProjectReference.PackAsAnalyzer)' == 'true'">false</ReferenceOutputAssembly>
+      <PrivateAssets Condition="'%(ProjectReference.PackAsAnalyzer)' == 'true'">all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackReferencedAnalyzers</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <Target Name="ValidatePackedAnalyzers" BeforeTargets="ResolveReferences;PackReferencedAnalyzers">
+    <ItemGroup>
+      <_PackedAnalyzerProject Include="@(ProjectReference)" Condition="'%(ProjectReference.PackAsAnalyzer)' == 'true'" />
+    </ItemGroup>
+    <Error
+      Condition="'@(_PackedAnalyzerProject)' == ''"
+      Text="Project '$(MSBuildProjectName)' imports PackAnalyzers.targets, but no ProjectReference has PackAsAnalyzer=&quot;true&quot;." />
+    <Error
+      Condition="'@(_PackedAnalyzerProject)' != '' and '%(_PackedAnalyzerProject.OutputItemType)' != 'Analyzer'"
+      Text="Import PackAnalyzers.targets after the ProjectReference to '%(_PackedAnalyzerProject.Identity)'." />
+  </Target>
+
+  <Target Name="PackReferencedAnalyzers" DependsOnTargets="ValidatePackedAnalyzers">
+    <MSBuild
+      Projects="@(_PackedAnalyzerProject)"
+      Targets="GetAnalyzerPackageFiles"
+      RemoveProperties="TargetFramework;TargetFrameworks;RuntimeIdentifier;SelfContained">
+      <Output TaskParameter="TargetOutputs" ItemName="_ReferencedAnalyzerFile" />
+    </MSBuild>
+    <!-- The projects share dependencies, but a package can have each file only once. -->
+    <RemoveDuplicates Inputs="@(_ReferencedAnalyzerFile)">
+      <Output TaskParameter="Filtered" ItemName="_UniqueReferencedAnalyzerFile" />
+    </RemoveDuplicates>
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_UniqueReferencedAnalyzerFile)">
+        <PackagePath>analyzers/dotnet/cs</PackagePath>
+      </TfmSpecificPackageFile>
+    </ItemGroup>
+  </Target>
+</Project>

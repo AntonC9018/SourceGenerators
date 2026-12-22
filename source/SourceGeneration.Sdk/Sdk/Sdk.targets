@@ -82,6 +82,10 @@
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);AddSourceGenerationSdkPackageFiles</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(IsSourceGenerator)' == 'true' or '$(IsAnalyzers)' == 'true' or '$(IsCodeFixes)' == 'true'">
+    <GetTargetPathDependsOn>$(GetTargetPathDependsOn);AddAnalyzerDependenciesToTargetPath</GetTargetPathDependsOn>
+  </PropertyGroup>
+
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <Target Name="ValidateSourceGenerationSdkProject" BeforeTargets="ResolveReferences">
@@ -102,14 +106,34 @@
       Text="Project '$(MSBuildProjectName)' requires code fix project '$(SourceGenerationCodeFixProject)'." />
   </Target>
 
-  <Target Name="AddSourceGenerationSdkPackageFiles" DependsOnTargets="ResolveReferences">
+  <Target Name="FindAnalyzerDependencies" DependsOnTargets="ResolveReferences">
     <ItemGroup>
       <_SourceGenerationSdkProjectDependency Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
       <_SourceGenerationSdkHelperDependency Include="@(ReferencePath)" Condition="'%(ReferencePath.NuGetPackageId)' == 'Anton.SourceGeneration' or '%(ReferencePath.NuGetPackageId)' == 'Anton.Utils.Shared'" />
-      <TfmSpecificPackageFile Include="$(TargetPath)" Condition="'$(IsPackage)' != 'true'">
-        <PackagePath>analyzers/dotnet/cs</PackagePath>
-      </TfmSpecificPackageFile>
-      <TfmSpecificPackageFile Include="@(_SourceGenerationSdkProjectDependency);@(_SourceGenerationSdkHelperDependency)">
+    </ItemGroup>
+  </Target>
+
+  <!-- The compiler loads this project when another one references it as an analyzer, so it needs the dependencies too. -->
+  <Target Name="AddAnalyzerDependenciesToTargetPath" DependsOnTargets="FindAnalyzerDependencies">
+    <ItemGroup>
+      <TargetPathWithTargetPlatformMoniker
+        Include="@(_SourceGenerationSdkProjectDependency);@(_SourceGenerationSdkHelperDependency)"
+        KeepDuplicates="false"
+        IncludeRuntimeDependency="false" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Returns everything a package must have under analyzers/dotnet/cs. PackAnalyzers.targets calls it too. -->
+  <Target Name="GetAnalyzerPackageFiles" DependsOnTargets="FindAnalyzerDependencies" Returns="@(_AnalyzerPackageFile)">
+    <ItemGroup>
+      <_AnalyzerPackageFile Include="$(TargetPath)" Condition="'$(IsPackage)' != 'true'" />
+      <_AnalyzerPackageFile Include="@(_SourceGenerationSdkProjectDependency);@(_SourceGenerationSdkHelperDependency)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="AddSourceGenerationSdkPackageFiles" DependsOnTargets="GetAnalyzerPackageFiles">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_AnalyzerPackageFile)">
         <PackagePath>analyzers/dotnet/cs</PackagePath>
       </TfmSpecificPackageFile>
       <TfmSpecificPackageFile Include="@(_SourceGenerationSdkProjectDependency)" Condition="'%(_SourceGenerationSdkProjectDependency.Filename)' == '$(SourceGenerationProjectBaseName).Shared'">

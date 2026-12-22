@@ -27,7 +27,7 @@ Licensed under MIT.
 Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.1.4" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.2.0" />
 ```
 
 The project file name selects its role. For a product named `MyRules`:
@@ -68,6 +68,22 @@ Conventions:
   from the project name.
 - Analyzers that declare diagnostics need `AnalyzerReleases.Unshipped.md`.
 - Analyzer and code-fix test projects get a static using for `InterpolateDiagnostic`.
+
+### Packing into a regular library
+
+A library that uses `Microsoft.NET.Sdk` can ship generators, analyzers and code fixes in its own
+package. Mark the references, and import `PackAnalyzers.targets` after them:
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="../MyRules/Analyzers/MyRules.Analyzers.csproj" PackAsAnalyzer="true" />
+</ItemGroup>
+<Import Project="PackAnalyzers.targets" Sdk="Anton.SourceGeneration.Sdk" Version="1.2.0" />
+```
+
+The library is also compiled with them. The package gets them and their shared and helper
+assemblies under `analyzers/dotnet/cs`, and nothing extra under `lib`.
+The referenced projects must use this SDK, version 1.2.0 or later.
 
 ### Managing package references yourself
 
