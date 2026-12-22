@@ -52,6 +52,9 @@ dotnet pack "$consumer/SourceGenerator/Probe.SourceGenerator.csproj" \
     --configuration Release --output "$feed"
 dotnet pack "$consumer/Package/Probe.Package.csproj" \
     --configuration Release --output "$feed"
+# Its code uses the generator, so this also tests a reference inside one repository.
+dotnet pack "$consumer/Library/Probe.Library.csproj" \
+    --configuration Release --output "$feed"
 
 python3 - "$feed" "$consumer" <<'PY'
 import json
@@ -125,9 +128,10 @@ expected = {
     "Anton.SourceGeneration.RoslynTesting.1.3.0.nupkg": {
         "lib/net10.0/Anton.SourceGeneration.RoslynTesting.dll",
     },
-    "Anton.SourceGeneration.Sdk.1.1.4.nupkg": {
+    "Anton.SourceGeneration.Sdk.1.2.0.nupkg": {
         "Sdk/Sdk.props",
         "Sdk/Sdk.targets",
+        "Sdk/PackAnalyzers.targets",
     },
     "Probe.SourceGenerator.1.0.0.nupkg": {
         "analyzers/dotnet/cs/Probe.SourceGenerator.dll",
@@ -149,9 +153,25 @@ for package_name, required_files in expected.items():
         missing = required_files.difference(package.namelist())
     if missing:
         raise SystemExit(f"{package_name} is missing: {', '.join(sorted(missing))}")
+
+with ZipFile(feed / "Probe.Library.1.0.0.nupkg") as package:
+    names = package.namelist()
+    nuspec = package.read("Probe.Library.nuspec").decode()
+assemblies = sorted(name for name in names if name.endswith(".dll"))
+assert assemblies == [
+    "analyzers/dotnet/cs/Anton.SourceGeneration.dll",
+    "analyzers/dotnet/cs/Anton.Utils.Shared.dll",
+    "analyzers/dotnet/cs/Probe.Analyzers.dll",
+    "analyzers/dotnet/cs/Probe.Shared.dll",
+    "analyzers/dotnet/cs/Probe.SourceGenerator.dll",
+    "lib/net10.0/Probe.Library.dll",
+], assemblies
+assert "<dependency " not in nuspec, nuspec
 PY
 
 dotnet build "$consumer/GeneratorConsumer/Probe.GeneratorConsumer.csproj" \
+    --configuration Release
+dotnet build "$consumer/LibraryConsumer/Probe.LibraryConsumer.csproj" \
     --configuration Release
 
 if analyzer_output="$(dotnet build \
