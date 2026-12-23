@@ -27,7 +27,7 @@ Licensed under MIT.
 Declare the SDK with a version in each project:
 
 ```xml
-<Project Sdk="Anton.SourceGeneration.Sdk/1.2.0" />
+<Project Sdk="Anton.SourceGeneration.Sdk/1.2.1" />
 ```
 
 The project file name selects its role. For a product named `MyRules`:
@@ -78,12 +78,12 @@ package. Mark the references, and import `PackAnalyzers.targets` after them:
 <ItemGroup>
   <ProjectReference Include="../MyRules/Analyzers/MyRules.Analyzers.csproj" PackAsAnalyzer="true" />
 </ItemGroup>
-<Import Project="PackAnalyzers.targets" Sdk="Anton.SourceGeneration.Sdk" Version="1.2.0" />
+<Import Project="PackAnalyzers.targets" Sdk="Anton.SourceGeneration.Sdk" Version="1.2.1" />
 ```
 
 The library is also compiled with them. The package gets them and their shared and helper
 assemblies under `analyzers/dotnet/cs`, and nothing extra under `lib`.
-The referenced projects must use this SDK, version 1.2.0 or later.
+The referenced projects must use this SDK, version 1.2.1 or later.
 
 ### Managing package references yourself
 
