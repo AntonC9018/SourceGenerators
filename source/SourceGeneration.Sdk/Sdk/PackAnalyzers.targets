@@ -13,36 +13,50 @@
     </ProjectReference>
   </ItemGroup>
 
-  <!-- Runs once per package, not once per target framework, because the files are the same for all. -->
+  <!-- Each target framework can reference other analyzers, so they are collected per framework. -->
   <PropertyGroup>
-    <GenerateNuspecDependsOn>$(GenerateNuspecDependsOn);PackReferencedAnalyzers</GenerateNuspecDependsOn>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CollectReferencedAnalyzers</TargetsForTfmSpecificContentInPackage>
+    <GenerateNuspecDependsOn>$(GenerateNuspecDependsOn);PackEachAnalyzerOnce</GenerateNuspecDependsOn>
   </PropertyGroup>
 
-  <Target Name="ValidatePackedAnalyzers" BeforeTargets="ResolveReferences;PackReferencedAnalyzers">
+  <Target Name="FindPackedAnalyzers" BeforeTargets="ResolveReferences">
     <ItemGroup>
       <_PackedAnalyzerProject Include="@(ProjectReference)" Condition="'%(ProjectReference.PackAsAnalyzer)' == 'true'" />
     </ItemGroup>
-    <Error
-      Condition="'@(_PackedAnalyzerProject)' == ''"
-      Text="Project '$(MSBuildProjectName)' imports PackAnalyzers.targets, but no ProjectReference has PackAsAnalyzer=&quot;true&quot;." />
     <Error
       Condition="'@(_PackedAnalyzerProject)' != '' and '%(_PackedAnalyzerProject.PackAsAnalyzerApplied)' != 'true'"
       Text="Import PackAnalyzers.targets after the ProjectReference to '%(_PackedAnalyzerProject.Identity)'." />
   </Target>
 
-  <Target Name="PackReferencedAnalyzers" DependsOnTargets="ValidatePackedAnalyzers">
+  <Target Name="CollectReferencedAnalyzers" DependsOnTargets="FindPackedAnalyzers">
     <MSBuild
       Projects="@(_PackedAnalyzerProject)"
       Targets="GetAnalyzerPackageFiles"
       RemoveProperties="TargetFramework;TargetFrameworks;RuntimeIdentifier;SelfContained">
       <Output TaskParameter="TargetOutputs" ItemName="_ReferencedAnalyzerFile" />
     </MSBuild>
-    <!-- The projects share dependencies, but a package can have each file only once. -->
-    <RemoveDuplicates Inputs="@(_ReferencedAnalyzerFile)">
-      <Output TaskParameter="Filtered" ItemName="_UniqueReferencedAnalyzerFile" />
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(_ReferencedAnalyzerFile)">
+        <PackagePath>analyzers/dotnet/cs</PackagePath>
+        <IsPackedAnalyzer>true</IsPackedAnalyzer>
+      </TfmSpecificPackageFile>
+    </ItemGroup>
+  </Target>
+
+  <!-- Projects share dependencies, and target frameworks share projects, but a package can have each file only once. -->
+  <Target Name="PackEachAnalyzerOnce">
+    <ItemGroup>
+      <_PackedAnalyzerFile Include="@(_PackageFiles)" Condition="'%(_PackageFiles.IsPackedAnalyzer)' == 'true'" />
+    </ItemGroup>
+    <Error
+      Condition="'@(_PackedAnalyzerFile)' == ''"
+      Text="Project '$(MSBuildProjectName)' imports PackAnalyzers.targets, but no ProjectReference has PackAsAnalyzer=&quot;true&quot;." />
+    <RemoveDuplicates Inputs="@(_PackedAnalyzerFile)">
+      <Output TaskParameter="Filtered" ItemName="_UniquePackedAnalyzerFile" />
     </RemoveDuplicates>
     <ItemGroup>
-      <_PackageFiles Include="@(_UniqueReferencedAnalyzerFile)" PackagePath="analyzers/dotnet/cs" BuildAction="None" />
+      <_PackageFiles Remove="@(_PackedAnalyzerFile)" MatchOnMetadata="IsPackedAnalyzer" />
+      <_PackageFiles Include="@(_UniquePackedAnalyzerFile)" />
     </ItemGroup>
   </Target>
 </Project>

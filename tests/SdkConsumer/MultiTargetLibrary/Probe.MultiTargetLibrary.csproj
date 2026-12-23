@@ -8,6 +8,9 @@
   <ItemGroup>
     <Compile Include="../Library/Library.cs" />
     <ProjectReference Include="../SourceGenerator/Probe.SourceGenerator.csproj" PackAsAnalyzer="true" />
+  </ItemGroup>
+  <!-- A reference of a single target framework must reach the package too. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <ProjectReference Include="../Analyzers/Probe.Analyzers.csproj" PackAsAnalyzer="true" />
   </ItemGroup>
   <Import Project="PackAnalyzers.targets" Sdk="Anton.SourceGeneration.Sdk" Version="1.2.1" />
