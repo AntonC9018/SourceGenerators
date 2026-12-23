@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <Import Project="PackAnalyzers.targets" Sdk="Anton.SourceGeneration.Sdk" Version="1.2.1" />
+  <ItemGroup>
+    <!-- OutputItemType is set, so only the missing changes of the import can reveal the mistake. -->
+    <ProjectReference Include="../Analyzers/Probe.Analyzers.csproj" PackAsAnalyzer="true" OutputItemType="Analyzer" />
+  </ItemGroup>
+</Project>

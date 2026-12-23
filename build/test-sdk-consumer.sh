@@ -55,8 +55,30 @@ dotnet pack "$consumer/Package/Probe.Package.csproj" \
 # Its code uses the generator, so this also tests a reference inside one repository.
 dotnet pack "$consumer/Library/Probe.Library.csproj" \
     --configuration Release --output "$feed"
+dotnet pack "$consumer/MultiTargetLibrary/Probe.MultiTargetLibrary.csproj" \
+    --configuration Release --output "$feed"
 
-python3 - "$feed" "$consumer" <<'PY'
+# Packing what is already built must give the same packages.
+no_build="$test_root/no-build"
+for project in \
+    "$consumer/SourceGenerator/Probe.SourceGenerator.csproj" \
+    "$consumer/Package/Probe.Package.csproj" \
+    "$consumer/Library/Probe.Library.csproj" \
+    "$consumer/MultiTargetLibrary/Probe.MultiTargetLibrary.csproj"; do
+    dotnet pack "$project" --configuration Release --no-build --output "$no_build"
+done
+
+if wrong_order_output="$(dotnet build \
+    "$consumer/WrongImportOrder/Probe.WrongImportOrder.csproj" 2>&1)"; then
+    echo "PackAnalyzers.targets was accepted before the reference it must change." >&2
+    exit 1
+fi
+if ! grep -q 'Import PackAnalyzers.targets after' <<< "$wrong_order_output"; then
+    echo "$wrong_order_output" >&2
+    exit 1
+fi
+
+python3 - "$feed" "$consumer" "$no_build" <<'PY'
 import json
 from pathlib import Path
 from sys import argv
@@ -128,7 +150,7 @@ expected = {
     "Anton.SourceGeneration.RoslynTesting.1.3.0.nupkg": {
         "lib/net10.0/Anton.SourceGeneration.RoslynTesting.dll",
     },
-    "Anton.SourceGeneration.Sdk.1.2.0.nupkg": {
+    "Anton.SourceGeneration.Sdk.1.2.1.nupkg": {
         "Sdk/Sdk.props",
         "Sdk/Sdk.targets",
         "Sdk/PackAnalyzers.targets",
@@ -154,19 +176,33 @@ for package_name, required_files in expected.items():
     if missing:
         raise SystemExit(f"{package_name} is missing: {', '.join(sorted(missing))}")
 
-with ZipFile(feed / "Probe.Library.1.0.0.nupkg") as package:
-    names = package.namelist()
-    nuspec = package.read("Probe.Library.nuspec").decode()
-assemblies = sorted(name for name in names if name.endswith(".dll"))
-assert assemblies == [
+analyzer_files = [
     "analyzers/dotnet/cs/Anton.SourceGeneration.dll",
     "analyzers/dotnet/cs/Anton.Utils.Shared.dll",
     "analyzers/dotnet/cs/Probe.Analyzers.dll",
     "analyzers/dotnet/cs/Probe.Shared.dll",
     "analyzers/dotnet/cs/Probe.SourceGenerator.dll",
-    "lib/net10.0/Probe.Library.dll",
-], assemblies
-assert "<dependency " not in nuspec, nuspec
+]
+for name, frameworks in {
+    "Probe.Library": ["net10.0"],
+    "Probe.MultiTargetLibrary": ["net10.0", "netstandard2.0"],
+}.items():
+    with ZipFile(feed / f"{name}.1.0.0.nupkg") as package:
+        assemblies = sorted(file for file in package.namelist() if file.endswith(".dll"))
+        nuspec = package.read(f"{name}.nuspec").decode()
+    assert assemblies == analyzer_files + [f"lib/{f}/{name}.dll" for f in frameworks], assemblies
+    assert "Probe.SourceGenerator" not in nuspec and "Probe.Analyzers" not in nuspec, nuspec
+
+
+def assembly_contents(path):
+    with ZipFile(path) as package:
+        return {file.filename: file.CRC for file in package.infolist() if file.filename.endswith(".dll")}
+
+
+no_build_packages = list(Path(argv[3]).glob("*.nupkg"))
+assert len(no_build_packages) == 4, no_build_packages
+for path in no_build_packages:
+    assert assembly_contents(path) == assembly_contents(feed / path.name), path.name
 PY
 
 dotnet build "$consumer/GeneratorConsumer/Probe.GeneratorConsumer.csproj" \

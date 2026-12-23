@@ -86,6 +86,11 @@
     <GetTargetPathDependsOn>$(GetTargetPathDependsOn);AddAnalyzerDependenciesToTargetPath</GetTargetPathDependsOn>
   </PropertyGroup>
 
+  <!-- Packing finds the files to pack by resolving references. With NoBuild that must not build them. -->
+  <PropertyGroup Condition="'$(NoBuild)' == 'true'">
+    <BuildProjectReferences>false</BuildProjectReferences>
+  </PropertyGroup>
+
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <Target Name="ValidateSourceGenerationSdkProject" BeforeTargets="ResolveReferences">
